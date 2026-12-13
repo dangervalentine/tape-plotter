@@ -34,8 +34,8 @@ const normalReply = (l) => (l === "STOP" ? undefined : l.startsWith("ROWEND") ? 
 // Shaped like layout.js's rowCommands output: one stroke in row 1, none in row 2.
 const job = {
   rows: [
-    { commands: ["M 0 0", "MARK", "M 5 5", "D 6 6", "M 10 0", "MARK", "ROWEND 1 2"], strokeStarts: [2] },
-    { commands: ["M 0 0", "MARK", "M 10 0", "MARK", "DRAWEND"], strokeStarts: [] },
+    { commands: ["M 0 0", "MARK", "M 5 5", "D 6 6", "M 10 0", "MARK", "ROWEND 1 2"], strokeStarts: [2], tailStart: 4 },
+    { commands: ["M 0 0", "MARK", "M 10 0", "MARK", "DRAWEND"], strokeStarts: [], tailStart: 2 },
   ],
 };
 const all = job.rows.flatMap((r) => r.commands);

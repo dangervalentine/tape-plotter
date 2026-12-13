@@ -47,9 +47,9 @@ const float X_UNIT = (Y_TRAVEL / 3.5) / FONT_YTOP; // X steps per font unit  (Y 
 const float Y_UNIT = (float)Y_TRAVEL / FONT_YTOP;  // Y steps per font unit
 // Drawings use more of the tape than letters do: from the carriage's bottom stop up to just
 // under the tape's top edge (tick test: 3820 ran over the edge; 3720 and 3760 left a thin gap
-// when strips were stacked, so 3780).
+// when strips were stacked; 3780 was close, so 3790).
 // Must match Y_DRAW in docs/draw/layout.js.
-const long Y_DRAW_MAX = 3780;
+const long Y_DRAW_MAX = 3790;
 const int LETTER_GAP = 2;                         // extra font units between letters
 
 // Joystick

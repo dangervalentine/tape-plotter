@@ -27,7 +27,7 @@ To go back to the stock firmware at any time, upload the Label Maker from the [H
 
 ### Drawings
 
-- **Picture to line art in the browser:** drop in a picture and the page traces its outlines. *Sharp edges* uses OpenCV.js (Canny edge detection); *Sketch* runs a small neural network ([informative-drawings](https://github.com/carolineec/informative-drawings), ONNX Runtime) for a hand-drawn look. Nothing is uploaded.
+- **Picture to line art in the browser:** drop in a picture and the page traces its outlines. *Sharp edges* uses OpenCV.js (Canny edge detection); *Sketch* runs a small neural network ([informative-drawings](https://github.com/carolineec/informative-drawings), ONNX Runtime) for a hand-drawn look. Nothing is uploaded. Each tool downloads once, the first time it's used (about 10 MB for Sharp edges, 32 MB for Sketch), with progress on the page. Drawing mode opens with a sample line drawing so there's something to preview straight away.
 - **Sized in inches, split into strips:** pick the size (up to 7" along the tape, 4" by default). Anything taller than one strip is cut into rows, and tall pictures can be turned sideways to use fewer strips. A position slider and *Fit to 1/2/3 rows* buttons balance the drawing across strips, with optional overlap.
 - **Strip by strip:** the X motor turns the spool, so the tape stays on the roll. After each row the plotter waits while you tear the strip off, then carries on when you press the joystick button or **Continue**. Every strip is the same length and has an alignment mark at each end for laying them back together.
 - **Preview first:** see the strips and the assembled drawing, with the stroke count and an estimated time, before anything moves. Progress shows on the page and the LCD while it draws.
@@ -64,7 +64,7 @@ The page speaks a small line protocol at 9600 baud. You can type these into any 
 | `FONT <n>` | `OK FONT <n>` (0-based) |
 | `PRINT <text>` | `BUSY`, then `DONE` when the pen is finished (1 to 40 characters) |
 
-Drawings stream one move at a time. Steps run from 0 at the bottom of the tape to 3780 just under its top edge.
+Drawings stream one move at a time. Steps run from 0 at the bottom of the tape to 3790 just under its top edge.
 
 | Send | Reply |
 |---|---|

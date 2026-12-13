@@ -47,10 +47,10 @@ async function sendRows(job, lm, { fromRow = 0, isStopped = () => false, onProgr
   let done = 0;
   for (let i = fromRow; i < job.rows.length; i++) {
     atRow(i);
-    const { commands, strokeStarts } = job.rows[i];
-    // Stroke j ends where stroke j+1 starts; the last one where the row's closing
-    // "M rowEnd 0", "MARK", "ROWEND/DRAWEND" begin.
-    const strokeEnds = strokeStarts.length ? [...strokeStarts.slice(1), commands.length - 3] : [];
+    const { commands, strokeStarts, tailStart } = job.rows[i];
+    // Stroke j ends where stroke j+1 starts; the last one where the row's closing commands
+    // (the move to the strip's end, its mark if any, ROWEND or DRAWEND) begin.
+    const strokeEnds = strokeStarts.length ? [...strokeStarts.slice(1), tailStart] : [];
     let strokesDone = 0;
     for (let k = 0; k < commands.length; k++) {
       if (isStopped()) return "stopped";

@@ -5,6 +5,7 @@ import { imageToSketchStrokes } from "./sketch.js";
 import { buildJob, fitToRows, MAX_WIDTH_IN, MIN_LONG_SIDE_IN } from "./layout.js";
 import { drawStrips, drawAssembled } from "./preview.js";
 import { runJob, stopBoard } from "./plot.js";
+import { fmtMB } from "./loading.js";
 import {
   loadCalibration, saveCalibration, calibrationFrom, effectiveXStepsPerInch, boxCommands, toInches, CAL_LIMITS, within,
 } from "./calibrate.js";
@@ -55,14 +56,17 @@ function loadSettings() {
   } catch {}
   return out;
 }
+// Settings the sample drawing shows differently, with the user's own values held aside: they
+// are what gets saved, and they come back when the user adds a picture of their own.
+let sampleKept = {};
 function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {}
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, ...sampleKept })); } catch {}
 }
 const inch = (v) => `${+v.toFixed(2)}"`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // ------------------------------------------------------------------ picture -> job
-async function loadPicture(file) {
+async function loadPicture(file, { sample = false } = {}) {
   if (printing || !file) return;
   if (!file.type.startsWith("image/")) {
     showDropMessage("That isn't a picture. Choose a PNG, JPG or WebP.");
@@ -71,9 +75,12 @@ async function loadPicture(file) {
   let bitmap;
   try { bitmap = await createImageBitmap(file); }
   catch { showDropMessage("Couldn't read that picture. Try a PNG, JPG or WebP."); return; }
-  if (printing) { bitmap.close(); return; }   // a print started while it was decoding
+  // A print started while it was decoding, or the user's own picture arrived before the sample.
+  if (printing || (sample && picture)) { bitmap.close(); return; }
+  if (!sample) leaveSample();
   if (picture) retired.push(picture);
   picture = bitmap;
+  if (sample) fitSampleToRows();
   pictureName = file.name || "Pasted picture";
   // Forget the old drawing now: if the new picture fails to trace, nothing stale is printable.
   traced = null; job = null;
@@ -123,7 +130,7 @@ function showDropMessage(text) {
   $("dropMsg").hidden = !text;
 }
 
-let traceTimer = null, tracePending = false, traceRun = 0, tracesRunning = 0, sketchUsed = false;
+let traceTimer = null, tracePending = false, traceRun = 0, tracesRunning = 0;
 const tracing = () => tracePending || tracesRunning > 0;
 function retrace() {
   clearTimeout(traceTimer);
@@ -134,28 +141,147 @@ function retrace() {
     if (!picture) return;
     const run = ++traceRun;
     const sketch = settings.style === "sketch";
-    $("sizeLine").textContent = !sketch ? "Finding lines…"
-      : sketchUsed ? "Drawing lines with the Sketch model (a few seconds)…"
-      : "Loading the Sketch model (about 30 MB, once) and drawing lines…";
+    startLoading(sketch ? "sketch" : "sharp");
     tracesRunning++;
     try {
-      const options = { detail: settings.detail, cleanup: settings.cleanup };
+      const status = (st) => { if (run === traceRun) loadingStatus(st); };
+      const options = { detail: settings.detail, cleanup: settings.cleanup, status };
       const t = await (sketch ? imageToSketchStrokes(picture, options) : imageToStrokes(picture, options));
-      if (sketch) sketchUsed = true;
       if (run !== traceRun) return;   // a newer slider position or picture has started
+      endLoading();
       traced = t;
       replan();
     } catch (e) {
       if (run !== traceRun) return;   // a stale run's error is no longer news
       traced = null; job = null;
       render();
-      $("sizeLine").textContent = "Couldn't process the picture: " + e.message;
+      failLoading(e.message);
       lm.log("! " + e.message);
     } finally {
       tracesRunning--;
       closeRetiredPictures();
     }
   }, 150);
+}
+
+// ------------------------------------------------------------------ loading state
+// While a picture is traced, a card over the preview says what is happening: the first time,
+// the tool downloads (with real progress), starts up, then draws lines. A quick re-trace over a
+// preview that is already there (a slider moving) gets only a small "Redrawing" pill. Nothing
+// shows for traces faster than LOADER_DELAY_MS, so dragging a slider doesn't flicker.
+const LOADER_DELAY_MS = 200;
+const STAGES = ["download", "start", "trace"];
+const TOOL_NAME = { sketch: "the Sketch model", sharp: "the edge finder" };
+let loading = null;        // { tool, stage, loaded, total, shown, error } while tracing
+let loaderTimer = null, loaderFrame = 0, loaderPicFor = null;
+
+function startLoading(tool) {
+  clearTimeout(loaderTimer);
+  loading = { tool, stage: null, loaded: 0, total: 0, shown: false, error: null };
+  loaderTimer = setTimeout(() => { if (loading) { loading.shown = true; showLoader(); } }, LOADER_DELAY_MS);
+}
+function loadingStatus(st) {
+  if (!loading) return;
+  loading.stage = st.stage;
+  if (st.stage === "download") { loading.loaded = st.loaded; loading.total = st.total; }
+  // A download or a start-up is worth seeing at once; drawing lines waits out the delay.
+  if (st.stage !== "trace" && !loading.shown) { clearTimeout(loaderTimer); loading.shown = true; }
+  if (loading.shown && !loaderFrame) loaderFrame = requestAnimationFrame(() => { loaderFrame = 0; showLoader(); });
+}
+function endLoading() {
+  clearTimeout(loaderTimer);
+  loading = null;
+  showLoader();
+}
+function failLoading(message) {
+  clearTimeout(loaderTimer);
+  loading = { ...(loading || { tool: "sharp", stage: null }), shown: true, error: message };
+  showLoader();
+}
+
+function showLoader() {
+  const wrap = $("drawWrap"), card = $("loader"), pill = $("redrawPill");
+  const l = loading?.shown ? loading : null;
+  // Over a preview, a trace that is only drawing lines is a re-trace: the pill says enough.
+  const full = !!l && (l.error || !job || l.stage === "download" || l.stage === "start");
+  card.hidden = !full;
+  pill.hidden = !l || full;
+  wrap.classList.toggle("busy", !!l);
+  placeOverPreview();
+  if (!full) return;
+
+  const name = TOOL_NAME[l.tool], stage = l.stage || "trace", at = STAGES.indexOf(stage);
+  card.classList.toggle("failed", !!l.error);
+  $("loaderRetry").hidden = !l.error;
+  drawLoaderPic();
+  $("loaderSteps").querySelectorAll("li").forEach((li, i) => {
+    li.className = l.error ? "" : i < at ? "done" : i === at ? "active" : "";
+  });
+  const bar = $("loaderBar"), fill = $("loaderFill");
+  let title, detail;
+  if (l.error) {
+    title = l.stage === "download" || l.stage === "start" ? `Couldn't load ${name}` : "Couldn't trace this picture";
+    detail = l.error.charAt(0).toUpperCase() + l.error.slice(1) + ".";
+  } else if (stage === "download") {
+    const pct = l.total ? Math.min(100, Math.round(100 * l.loaded / l.total)) : 0;
+    title = `Downloading ${name}`;
+    detail = `${fmtMB(l.loaded)} of ${fmtMB(l.total)} MB · only the first time`;
+    fill.style.width = pct + "%";
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.setAttribute("aria-valuetext", `${pct}%, ${fmtMB(l.loaded)} of ${fmtMB(l.total)} MB`);
+  } else if (stage === "start") {
+    title = `Starting ${name}`;
+    detail = l.tool === "sketch" ? "Getting the model ready to run" : "Almost ready";
+  } else {
+    title = l.tool === "sketch" ? "Sketching lines" : "Finding the lines";
+    detail = l.tool === "sketch" ? "The model draws the picture as line art: a few seconds" : "Tracing the outlines into pen strokes";
+  }
+  const determinate = stage === "download" && !l.error;
+  bar.classList.toggle("indeterminate", !determinate);
+  if (!determinate) { fill.style.width = ""; bar.removeAttribute("aria-valuenow"); bar.removeAttribute("aria-valuetext"); }
+  // Only the title is a live region, so a screen reader hears each step once, not every byte.
+  if ($("loaderTitle").textContent !== title) $("loaderTitle").textContent = title;
+  $("loaderDetail").textContent = detail;
+}
+
+// The tape in the preview is often narrower than the space it sits in: the card centres on the
+// tape (at least CARD_MIN_W wide, kept inside the space) and the pill sits at its top right.
+const CARD_MIN_W = 440, CARD_MAX_W = 560;
+function placeOverPreview() {
+  const wrap = $("drawWrap"), canvas = $("drawPreview");
+  if (canvas.hidden) return;
+  // The tape's box inside the canvas (preview.js marks it), else the whole canvas.
+  const W = wrap.clientWidth;
+  const left = canvas.offsetLeft + (+canvas.dataset.contentLeft || 0);
+  const pw = +canvas.dataset.contentWidth || canvas.offsetWidth;
+  const w = Math.min(W - 24, Math.max(CARD_MIN_W, Math.min(CARD_MAX_W, pw - 24)));
+  const x = Math.max(12, Math.min(W - 12 - w, left + (pw - w) / 2));
+  wrap.style.setProperty("--over-left", x + "px");
+  wrap.style.setProperty("--over-width", w + "px");
+  wrap.style.setProperty("--over-right", Math.max(0, W - left - pw) + "px");
+}
+
+// The picture being read, behind the scan line: its dark parts as pen ink on tape, so line art
+// and photos alike look like something the pen could draw.
+function drawLoaderPic() {
+  const c = $("loaderPic"), box = c.parentElement;
+  if (!picture || loaderPicFor === picture || !box.clientWidth) return;   // hidden: nothing to measure
+  loaderPicFor = picture;
+  const k = Math.min(box.clientWidth / picture.width, box.clientHeight / picture.height);
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.max(1, Math.round(picture.width * k * dpr));
+  c.height = Math.max(1, Math.round(picture.height * k * dpr));
+  c.style.width = c.width / dpr + "px"; c.style.height = c.height / dpr + "px";
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);   // transparent parts read as paper
+  g.drawImage(picture, 0, 0, c.width, c.height);
+  const img = g.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const dark = 1 - (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    d[i] = 127; d[i + 1] = 219; d[i + 2] = 202;            // --pen
+    d[i + 3] = Math.round(255 * Math.min(1, dark * 1.4));
+  }
+  g.putImageData(img, 0, 0);
 }
 
 // A replaced picture may still be read by a trace that started before it was replaced, so it
@@ -209,6 +335,8 @@ function render() {
     if (job.rotated) line += ` (unrotated: ${plural(job.rowsUnrotated, "row")})`;
     else if (job.rowsRotated < n) line += ` (rotated: ${plural(job.rowsRotated, "row")})`;
     line += ` · strips ${inch(job.widthIn + 2 * job.marginIn)} long`;
+    // Sharp edges on line art traces the ink itself (trace.js), so Detail has nothing to change.
+    if (traced?.lineArt && settings.style === "sharp") line += " · line art: traced as drawn";
     $("sizeLine").textContent = line;
     showShrinkHint(n);
     const slow = job.rows.some((r) => r.seconds > LONG_ROW_SECONDS);
@@ -228,6 +356,7 @@ function render() {
     ? `Calibrated: rows are ${inch(cal.rowHeightIn)} tall, measured on a ${inch(cal.diameterIn)} roll.`
     : "Using an estimated scale, so sizes are approximate until you calibrate.";
   updateFitButtons();
+  showStackHint();
   drawPreview();
   updateDrawButtons();
 }
@@ -264,6 +393,7 @@ function showShrinkHint(n) {
 
 function applySize(longSideIn) {
   if (printing || !picture || !(longSideIn > 0)) return;
+  delete sampleKept.longSideIn;
   settings.longSideIn = Math.min(MAX_WIDTH_IN, Math.max(MIN_LONG_SIDE_IN, longSideIn));
   saveSettings();
   showSize();
@@ -281,8 +411,9 @@ function drawPreview() {
     const shown = printing ? printingJob : job;
     canvas.hidden = !shown;
     if (!shown) return;
-    if (settings.view === "assembled") drawAssembled(canvas, shown);
+    if (settings.view === "assembled") drawAssembled(canvas, shown, progress);
     else drawStrips(canvas, shown, progress, lm.fmtTime);
+    placeOverPreview();   // the tape may have moved under the loading card
   });
 }
 
@@ -517,11 +648,12 @@ function bindSize() {
     el.addEventListener("input", () => {
       const v = longSideFrom();
       if (v === null) return;
+      delete sampleKept.longSideIn;
       settings.longSideIn = v; saveSettings(); showSize(id); replanSoon();
     });
     el.addEventListener("change", () => {
       const v = longSideFrom();
-      if (v !== null) { settings.longSideIn = v; saveSettings(); }
+      if (v !== null) { delete sampleKept.longSideIn; settings.longSideIn = v; saveSettings(); }
       showSize(); replanSoon();
     });
   }
@@ -545,8 +677,11 @@ function bindNumber(id, key, min, max) {
 function bindSeg(id, key, after) {
   const buttons = [...$(id).querySelectorAll("button[data-value]")];
   const show = () => buttons.forEach((b) => b.setAttribute("aria-checked", b.dataset.value === settings[key]));
-  buttons.forEach((b) => { b.onclick = () => { settings[key] = b.dataset.value; saveSettings(); show(); after(); }; });
+  buttons.forEach((b) => {
+    b.onclick = () => { delete sampleKept[key]; settings[key] = b.dataset.value; saveSettings(); show(); after(); };
+  });
   show();
+  return show;
 }
 
 // Sharp edges re-traces while the Detail slider moves. Sketch re-runs a slow model, so it
@@ -575,10 +710,11 @@ $("vAlign").addEventListener("input", () => {
 $("vAlignReset").onclick = () => { settings.vAlign = 0; saveSettings(); showPosition(); replanSoon(); };
 showPosition();
 bindNumber("diameterIn", "diameterIn", 3.1, 12);
-bindSeg("rotateSeg", "rotate", replan);
-bindSeg("styleSeg", "style", retrace);
-const showStackHint = () => { $("stackHint").hidden = settings.view !== "assembled"; };
-bindSeg("viewSeg", "view", () => { showStackHint(); drawPreview(); });
+const showRotate = bindSeg("rotateSeg", "rotate", replan);
+const showStyle = bindSeg("styleSeg", "style", retrace);
+// How to lay strips together: only for the assembled view of more than one strip.
+const showStackHint = () => { $("stackHint").hidden = settings.view !== "assembled" || (job?.rows.length ?? 0) < 2; };
+const showView = bindSeg("viewSeg", "view", () => { showStackHint(); drawPreview(); });
 showStackHint();
 
 // The file input covers the drop zone (see .drop in index.html), so clicking it (or the Choose /
@@ -605,6 +741,7 @@ document.addEventListener("paste", (e) => {
   if (item) loadPicture(item.getAsFile());
 });
 
+$("loaderRetry").onclick = () => { loading = null; showLoader(); retrace(); };
 $("drawPrintBtn").onclick = () => (lm.connected ? askToPrint() : lm.connect());
 $("confirmGo").onclick = startPrint;
 $("confirmCancel").onclick = () => { $("drawConfirm").hidden = true; };
@@ -619,5 +756,41 @@ $("calDetails").addEventListener("toggle", () => { if ($("calDetails").open) $("
 
 window.addEventListener("labelmaker:state", updateDrawButtons);
 window.addEventListener("labelmaker:tab", () => { drawPreview(); drawThumb(); });
-window.addEventListener("resize", () => { drawPreview(); drawThumb(); });
+window.addEventListener("resize", () => { drawPreview(); drawThumb(); placeOverPreview(); });
 render();
+
+// Start with a sample drawing so the preview shows what drawing mode does before anyone has a
+// picture to hand. It shows in Sharp edges, upright and assembled: the whole picture, as it
+// will look. The user's Rotate and Line style are held aside meanwhile, and anything they add
+// first wins.
+// The sample fills SAMPLE_ROWS rows, whatever size the user last chose (that size is kept).
+const SAMPLE_ROWS = 3;
+function fitSampleToRows() {
+  const fit = fitFor(SAMPLE_ROWS);
+  if (!fit || fit.rows !== SAMPLE_ROWS) return;
+  if (!("longSideIn" in sampleKept)) sampleKept.longSideIn = settings.longSideIn;
+  settings.longSideIn = fit.longSideIn;
+}
+function leaveSample() {
+  if (!Object.keys(sampleKept).length) return;
+  Object.assign(settings, sampleKept);
+  sampleKept = {};
+  showRotate();
+  showStyle();
+  showSize();
+}
+(async () => {
+  try {
+    const res = await fetch(new URL("sample.png", import.meta.url));
+    if (!res.ok || picture) return;
+    const file = new File([await res.blob()], "Sample line drawing.png", { type: "image/png" });
+    if (picture || printing) return;
+    sampleKept = { rotate: settings.rotate, style: settings.style };
+    settings.rotate = "off";
+    settings.style = "sharp";   // it's line art: traced as drawn, with nothing to download
+    settings.view = "assembled";
+    saveSettings();
+    showRotate(); showStyle(); showView(); showStackHint();
+    await loadPicture(file, { sample: true });
+  } catch {}
+})();

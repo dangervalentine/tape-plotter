@@ -33,9 +33,13 @@ export function outputToMask(output, threshold = 0.5) {
 }
 
 // ------------------------------------------------------------------ browser only
-const MODEL_TIMEOUT_MS = 120000;   // includes downloading the model the first time
+// How long the worker may go quiet. Download progress counts as news, so a slow connection
+// gets as long as the download takes.
+const MODEL_TIMEOUT_MS = 120000;
 let worker = null, nextId = 0;
 const pending = new Map();         // id -> { resolve, reject, timer }
+let onStatus = null;               // the latest caller's status callback
+const quietTimer = () => setTimeout(() => resetWorker("the Sketch model took too long"), MODEL_TIMEOUT_MS);
 
 // Fails every run in flight and throws the worker away, so the next run starts a fresh one.
 function resetWorker(message) {
@@ -49,6 +53,11 @@ function runModel(input, w, h) {
   if (!worker) {
     worker = new Worker(new URL("./sketch-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = ({ data }) => {
+      if (data.status) {
+        for (const p of pending.values()) { clearTimeout(p.timer); p.timer = quietTimer(); }
+        onStatus?.(data.status);
+        return;
+      }
       const p = pending.get(data.id);
       if (!p) return;   // a run that already timed out
       pending.delete(data.id);
@@ -59,8 +68,7 @@ function runModel(input, w, h) {
   }
   return new Promise((resolve, reject) => {
     const id = ++nextId;
-    const timer = setTimeout(() => resetWorker("the Sketch model took too long"), MODEL_TIMEOUT_MS);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject, timer: quietTimer() });
     worker.postMessage({ id, input, w, h }, [input.buffer]);
   });
 }
@@ -87,11 +95,14 @@ async function sketchMask(picture, longSide) {
 }
 
 // Same contract as trace.js's imageToStrokes: resolves { w, h, strokes } in model pixels.
-export async function imageToSketchStrokes(picture, { detail, cleanup }) {
+// status(s) hears { stage: "download", loaded, total }, { stage: "start" } and { stage: "trace" }.
+export async function imageToSketchStrokes(picture, { detail, cleanup, status }) {
   if (picture !== cachedPicture) { cache.clear(); cachedPicture = picture; }
+  onStatus = status || null;
   const longSide = detailToLongSide(detail);
   let result = cache.get(longSide);
-  if (!result) {
+  if (result) status?.({ stage: "trace" });
+  else {
     result = sketchMask(picture, longSide);
     cache.set(longSide, result);
     // A failed run isn't kept, so trying again re-runs the model.

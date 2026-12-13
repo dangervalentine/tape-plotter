@@ -5,7 +5,7 @@
 // Pen height for drawings: 0 is the carriage's bottom stop, Y_DRAW just under the tape's top
 // edge (found with a tick test on the real machine). Must match Y_DRAW_MAX in Label_fonts.ino.
 // Text labels still use the shorter range their fonts were made for (3220).
-export const Y_DRAW = 3780;
+export const Y_DRAW = 3790;
 export const MAX_WIDTH_IN = 7;         // a row must fit inside one turn of the smallest roll
 export const ROW_MARGIN_IN = 0.25;     // blank tape between each alignment mark and the drawing
 export const X_SPS = 2048 * 10 / 60;   // motor steps per second (stepper speeds in the sketch)
@@ -94,16 +94,23 @@ export function toSteps(stroke, top, s) {
   return out;
 }
 
-// Commands for row i of n. strokeStarts[j] is the index of stroke j's first command.
+// Commands for row i of n. strokeStarts[j] is the index of stroke j's first command, and
+// tailStart the index of the closing commands (the move to the strip's end onwards).
+// Alignment marks at both ends are for lining strips up, so a one-row drawing has none. It
+// still runs out to the strip's end, so the whole strip is clear of the pen to tear off.
 export function rowCommands(stepStrokes, rowEndX, i, n) {
-  const commands = ["M 0 0", "MARK"], strokeStarts = [];
+  const marks = n > 1;
+  const commands = marks ? ["M 0 0", "MARK"] : ["M 0 0"], strokeStarts = [];
   for (const p of stepStrokes) {
     strokeStarts.push(commands.length);
     commands.push(`M ${p[0][0]} ${p[0][1]}`);
     for (let k = 1; k < p.length; k++) commands.push(`D ${p[k][0]} ${p[k][1]}`);
   }
-  commands.push(`M ${rowEndX} 0`, "MARK", i < n - 1 ? `ROWEND ${i + 1} ${n}` : "DRAWEND");
-  return { commands, strokeStarts };
+  const tailStart = commands.length;
+  commands.push(`M ${rowEndX} 0`);
+  if (marks) commands.push("MARK");
+  commands.push(i < n - 1 ? `ROWEND ${i + 1} ${n}` : "DRAWEND");
+  return { commands, strokeStarts, tailStart };
 }
 
 // Seconds to run a command list, following the sketch's line() and plot() timing.
@@ -202,19 +209,26 @@ export function buildJob(strokes, imgW, imgH, settings) {
   const pitch = s.rowHeightIn * (1 - s.overlap);
   const rowEndX = Math.round((widthIn + 2 * ROW_MARGIN_IN) * s.xStepsPerInch);
   const ySteps = Y_DRAW / s.rowHeightIn;
-  const travel = (a, b) => moveSeconds((b[0] - a[0]) * s.xStepsPerInch, (b[1] - a[1]) * ySteps);
+  // Seconds of travel, plus a hair per step moved: when one motor's move is the longer one,
+  // several targets take exactly as long, and the hair picks the nearest of them.
+  const travel = (a, b) => {
+    const dx = (b[0] - a[0]) * s.xStepsPerInch, dy = (b[1] - a[1]) * ySteps;
+    return moveSeconds(dx, dy) + 1e-6 * (Math.abs(dx) + Math.abs(dy));
+  };
   const rows = [];
   for (let i = 0; i < n; i++) {
     const top = i * pitch;
-    // The start MARK leaves the pen at the top of the tape, ROW_MARGIN_IN before the drawing.
-    const ordered = orderStrokes(clipToBand(inches, top, top + s.rowHeightIn), [-ROW_MARGIN_IN, top], travel);
+    // The pen starts ROW_MARGIN_IN before the drawing: at the top of the tape after the start
+    // MARK, or still at the bottom when there are no marks (one row).
+    const start = [-ROW_MARGIN_IN, n > 1 ? top : top + s.rowHeightIn];
+    const ordered = orderStrokes(clipToBand(inches, top, top + s.rowHeightIn), start, travel);
     const kept = [], stepStrokes = [];
     for (const p of ordered) {
       const q = toSteps(p, top, s);
       if (q.length >= 2) { kept.push(p); stepStrokes.push(q); }
     }
-    const { commands, strokeStarts } = rowCommands(stepStrokes, rowEndX, i, n);
-    rows.push({ top, strokes: kept, stepStrokes, commands, strokeStarts, seconds: estimateSeconds(commands) });
+    const { commands, strokeStarts, tailStart } = rowCommands(stepStrokes, rowEndX, i, n);
+    rows.push({ top, strokes: kept, stepStrokes, commands, strokeStarts, tailStart, seconds: estimateSeconds(commands) });
   }
   return {
     rotated, rowsRotated, rowsUnrotated,

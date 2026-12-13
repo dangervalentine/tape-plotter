@@ -64,6 +64,14 @@ test("rowCommands draws a mark at both ends and waits between rows", () => {
   assert.equal(rowCommands([], 1000, 1, 2).commands.at(-1), "DRAWEND");
 });
 
+test("a one-row drawing has no alignment marks but still runs to the strip's end", () => {
+  const { commands, strokeStarts, tailStart } = rowCommands([[[100, 200], [300, 400]]], 1000, 0, 1);
+  assert.deepEqual(commands, ["M 0 0", "M 100 200", "D 300 400", "M 1000 0", "DRAWEND"]);
+  assert.deepEqual(strokeStarts, [1]);
+  assert.equal(tailStart, 3);
+  assert.equal(rowCommands([[[1, 2], [3, 4]]], 1000, 0, 2).tailStart, 4);
+});
+
 const close = (a, b) => Math.abs(a - b) < 1e-9;
 
 test("estimateSeconds adds motor time, pen changes and USB round trips", () => {
@@ -89,7 +97,7 @@ test("buildJob: a wide picture stays unrotated and is cut into rows", () => {
   assert.equal(job.heightIn, 0.5);
   assert.equal(job.rows.length, 2);
   assert.equal(job.rowEndX, 1500);
-  assert.deepEqual(job.rows[0].commands, ["M 0 0", "MARK", "M 250 1890", "D 1250 1890", "M 1500 0", "MARK", "ROWEND 1 2"]);
+  assert.deepEqual(job.rows[0].commands, ["M 0 0", "MARK", "M 250 1895", "D 1250 1895", "M 1500 0", "MARK", "ROWEND 1 2"]);
   assert.deepEqual(job.rows[1].commands, ["M 0 0", "MARK", "M 1500 0", "MARK", "DRAWEND"]);
   assert.equal(job.strokeCount, 1);
 });
@@ -177,8 +185,8 @@ test("buildJob vAlign -1 pins the drawing to the top, as before", () => {
   const old = buildJob([[[50, 0], [50, 60]], [[0, 30], [100, 45]]], 100, 60,
     { longSideIn: 1, rotate: "off", overlap: 0.1, rowHeightIn: 0.5, xStepsPerInch: 1000, vAlign: -1 });
   assert.deepEqual(old.rows.map((r) => r.commands), [
-    ["M 0 0", "MARK", "M 750 3780", "D 750 0", "M 1250 378", "D 250 1512", "M 1500 0", "MARK", "ROWEND 1 2"],
-    ["M 0 0", "MARK", "M 750 3780", "D 750 2646", "M 1500 0", "MARK", "DRAWEND"],
+    ["M 0 0", "MARK", "M 750 3790", "D 750 0", "M 1250 379", "D 250 1516", "M 1500 0", "MARK", "ROWEND 1 2"],
+    ["M 0 0", "MARK", "M 750 3790", "D 750 2653", "M 1500 0", "MARK", "DRAWEND"],
   ]);
 });
 

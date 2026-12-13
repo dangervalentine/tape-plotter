@@ -27,10 +27,12 @@
     --warn: #ecc48d;
     --err: #ef5350;
 
-    /* The plotter's own colours: masking tape and a blue pen. */
-    --tape: #e8dcb8;
-    --tape-edge: #c9b98d;
-    --pen: #1f3b8f;
+    /* The label preview: a raised Night Owl navy strip drawn in the mint accent, with the
+       same soft mint bloom the controls use on hover. */
+    --tape: #0b2942;
+    --tape-edge: #2c4f6b;
+    --pen: #7fdbca;
+    --pen-glow: rgb(127 219 202 / .45);
 
     --shadow-control: inset 0 1px 0 0 rgb(127 219 202 / 0.1), 0 1px 1px 0 rgb(1 10 23 / 0.5),
       0 3px 8px -3px rgb(1 10 23 / 0.9);
@@ -48,7 +50,7 @@
     background: radial-gradient(ellipse at 50% -10%, #0b2440 0%, var(--background) 55%) fixed, var(--background);
     font: 15px/1.55 var(--sans);
   }
-  main { max-width: 980px; margin: 0 auto; padding: 40px 16px 56px; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 16px 88px; }   /* room so the attribution pill never covers the footer */
 
   .eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .32em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
   header { display: flex; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 28px; }
@@ -105,9 +107,25 @@
   .hint { font: 12px/1.4 var(--mono); color: var(--muted); }
   .hint.warn { color: var(--warn); }
 
-  .tape-wrap { overflow-x: auto; padding: 10px 0 4px; }
+  /* The preview scrolls sideways for long labels. Its scrollbar is a slim navy rail
+     with a raised thumb that lights mint on hover, like the rest of the controls. */
+  .tape-wrap { overflow-x: auto; padding: 10px 0 12px; }
+  /* Chrome ignores the ::-webkit-scrollbar rules below if these are set, so they are
+     only for browsers without them (Firefox). */
+  @supports not selector(::-webkit-scrollbar) {
+    .tape-wrap { scrollbar-width: thin; scrollbar-color: var(--edge-strong) var(--band); }
+  }
+  .tape-wrap::-webkit-scrollbar { height: 10px; }
+  .tape-wrap::-webkit-scrollbar-track { background: var(--band); border: 1px solid var(--edge); border-radius: 999px; }
+  .tape-wrap::-webkit-scrollbar-thumb {
+    background: var(--edge-strong); border: 2px solid var(--band); border-radius: 999px;
+    box-shadow: inset 0 1px 0 rgb(127 219 202 / .18);
+  }
+  .tape-wrap::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+  .tape-wrap::-webkit-scrollbar-thumb:active { background: #5fbfae; }
+  .tape-wrap::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
   .tape { display: block; height: 120px; background: var(--tape); border-top: 2px solid var(--tape-edge); border-bottom: 2px solid var(--tape-edge);
-          border-radius: 3px; box-shadow: 0 10px 24px -12px rgb(0 0 0 / .8); }
+          border-radius: 3px; box-shadow: inset 0 1px 0 rgb(127 219 202 / .1), 0 10px 24px -12px rgb(0 0 0 / .8); }
 
   .queue { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 6px; }
   .queue li { display: flex; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 8px; background: var(--band); border: 1px solid var(--edge); }
@@ -122,6 +140,56 @@
   a { color: var(--accent); text-underline-offset: 3px; }
   a:hover { color: var(--heading); }
 
+  /* The hardware panel: the one place CrunchLabs' own orange and cream appear, so the kit
+     reads as theirs while the rest of the page stays Night Owl. */
+  .kit {
+    --crunch: #ff6b1b; --crunch-cream: #fbf9f4;
+    position: relative; display: grid; grid-template-columns: minmax(0, 300px) 1fr; gap: 8px 28px; align-items: center;
+    padding: 18px 22px 18px 18px; margin-bottom: 8px; border-radius: 14px; overflow: hidden;
+    background: radial-gradient(ellipse at 22% 55%, rgb(255 107 27 / .14), transparent 60%), var(--band);
+    border: 1px solid var(--edge);
+  }
+  .kit::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--crunch); }
+  .kit-photo { width: 100%; height: auto; display: block; filter: drop-shadow(0 14px 18px rgb(0 0 0 / .55)); }
+  .kit-logo { display: block; height: 22px; width: auto; }
+  .kit-title { margin: 10px 0 6px; font: 500 12px/1.3 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--crunch); }
+  .kit-text { margin: 0 0 14px; color: var(--foreground); }
+  .kit-link {
+    display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 10px; text-decoration: none;
+    font: 600 14px/1 var(--sans); color: var(--crunch-cream); background: var(--raised);
+    border: 1px solid rgb(255 107 27 / .55); box-shadow: var(--shadow-control); transition: box-shadow .15s, border-color .15s;
+  }
+  .kit-link::after { content: "\2197"; color: var(--crunch); }
+  .kit-link:hover { color: var(--crunch-cream); border-color: var(--crunch); box-shadow: var(--shadow-control), 0 0 22px -6px rgb(255 107 27 / .55); }
+  .kit-note { margin: 0 0 18px; font: 11px/1.5 var(--mono); color: #5f7e95; }
+  @media (max-width: 640px) { .kit { grid-template-columns: 1fr; padding: 16px; } .kit-photo { max-width: 300px; margin: 0 auto; } }
+
+  /* Get it running */
+  .setup h3 { font-size: 15px; color: var(--heading); margin: 22px 0 10px; font-weight: 600; }
+  .setup-lede { margin: 0; color: var(--muted); max-width: 72ch; }
+  .setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 28px; }
+  .needs, .steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+  .needs li::marker { color: var(--accent); }
+  .steps li::marker { color: var(--accent); font: 500 13px var(--mono); }
+  .trouble { margin: 0; display: grid; gap: 4px; }
+  .trouble dt { color: var(--foreground); font-weight: 600; margin-top: 8px; }
+  .trouble dt:first-child { margin-top: 0; }
+  .trouble dd { margin: 0; color: var(--muted); }
+  .setup b { color: var(--foreground); font-weight: 600; }
+
+  /* GitHub attribution: the quiet pill the sibling projects carry, fixed bottom-right.
+     Hairline, not a shadow, in this page's tokens. */
+  .github-attribution {
+    position: fixed; right: 16px; bottom: 12px; z-index: 10;
+    display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px;
+    border: 1px solid var(--edge); border-radius: 999px; background: var(--raised);
+    color: var(--muted); font: 500 12px/20px var(--sans); text-decoration: none;
+    transition: color .15s, border-color .15s;
+  }
+  .github-attribution:hover { color: var(--heading); border-color: var(--edge-strong); }
+  .github-attribution strong { font-weight: 600; color: var(--foreground); }
+  .github-attribution-icon { flex: none; }
+
   .banner { padding: 12px 14px; border-radius: 10px; background: rgb(239 83 80 / .08); border: 1px solid rgb(239 83 80 / .5); margin-bottom: 16px; display: none; }
   footer { margin-top: 28px; display: flex; gap: 8px 18px; flex-wrap: wrap; justify-content: space-between; font: 12px/1.6 var(--mono); color: var(--muted); }
   footer nav { display: flex; gap: 18px; }
@@ -134,7 +202,7 @@
     <div class="intro">
       <p class="eyebrow">Pen plotter labels</p>
       <h1>Label Maker</h1>
-      <p class="lede">Design a label, preview the exact pen strokes, and print it on a CrunchLabs Hack Pack label maker over USB, straight from Chrome.</p>
+      <p class="lede">Design a label, preview the exact pen strokes, and print it on a <a href="https://www.crunchlabs.com/products/label">CrunchLabs Hack Pack</a> label maker over USB, straight from Chrome. <a href="#setup">How to set it up</a>.</p>
     </div>
     <div class="conn">
       <div class="pill" id="status"><span class="dot"></span><span id="statusText">Not connected</span></div>
@@ -179,16 +247,63 @@
     </div>
   </section>
 
-  <details class="card">
-    <summary>First time here?</summary>
-    <ol>
-      <li>Upload the <code>Label_fonts</code> sketch from the <a href="https://github.com/dangervalentine/label-maker">repository</a> to the label maker (board: Arduino Uno).</li>
-      <li>Plug the label maker into this computer with USB and open this page in Chrome or Edge.</li>
-      <li>Press <b>Connect</b> and choose <b>USB-SERIAL CH340</b>. The pen homes itself, then the status reads <b>Ready</b>.</li>
-      <li>Pick a font, type a label, and press <b>Print label</b>. Chrome remembers the device, so next time Connect skips the picker.</li>
+  <section class="card setup" id="setup">
+    <h2>Get it running</h2>
+
+    <div class="kit">
+      <img class="kit-photo" src="hack-pack-label-maker.avif" width="350" height="232"
+           alt="The CrunchLabs Hack Pack Label Maker: a black acrylic case with a roll of purple masking tape, a pen on a sliding carriage, a blue LCD reading Label Maker, and a purple joystick knob.">
+      <div class="kit-body">
+        <img class="kit-logo" src="crunchlabs-logo.svg" width="157" height="25" alt="CrunchLabs">
+        <p class="kit-title">Hack Pack box 3 · Label Maker</p>
+        <p class="kit-text">A stepper-motor pen plotter that writes on a roll of masking tape: two motors, a servo that lifts the pen, a 16x2 screen and a joystick, run by an Uno-compatible board. This page and its firmware are made for it.</p>
+        <a class="kit-link" href="https://www.crunchlabs.com/products/label">See the kit</a>
+      </div>
+    </div>
+    <p class="kit-note">Independent project, not affiliated with or endorsed by CrunchLabs. CrunchLabs and Hack Pack are trademarks of CrunchLabs LLC; product photo and logo are theirs.</p>
+
+    <p class="setup-lede">This page drives a <a href="https://www.crunchlabs.com/products/label">CrunchLabs Hack Pack Label Maker</a> (Hack Pack box 3) over USB. The label maker needs new firmware once; after that, printing is just Connect and Print. No label maker? The preview above still works: it draws the same strokes the pen would.</p>
+
+    <div class="setup-grid">
+      <div>
+        <h3>What you need</h3>
+        <ul class="needs">
+          <li><b>The label maker</b>, built from the kit. The <a href="https://www.crunchlabs.com/products/label">product page</a> and the <a href="https://ide.crunchlabs.com/editor/label-maker">Hack Pack IDE</a> have the build and the stock code.</li>
+          <li><b>A computer with Chrome or Edge</b> (Windows, Mac, Linux or ChromeOS). Firefox, Safari and phones can't talk to USB devices from a web page.</li>
+          <li><b>The USB cable</b> from the kit, plus masking tape and a pen in the holder.</li>
+          <li><b>The <a href="https://www.arduino.cc/en/software">Arduino IDE</a></b>, free, for the one-time firmware upload.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>One-time setup</h3>
+        <ol class="steps">
+          <li>In the Arduino IDE, open <b>Library Manager</b> and install <code>ezButton</code>, <code>LiquidCrystal I2C</code> (Frank de Brabander), <code>Servo</code> and <code>Stepper</code>.</li>
+          <li>Download the <a href="https://github.com/dangervalentine/label-maker/archive/refs/heads/main.zip">firmware ZIP</a>, unzip it, and open <code>Label_fonts/Label_fonts.ino</code>.</li>
+          <li>Plug in the label maker, choose board <b>Arduino Uno</b> and its port (it shows up as <b>USB-SERIAL CH340</b>), then press <b>Upload</b>.</li>
+          <li>Close the Arduino IDE so it lets go of the port.</li>
+        </ol>
+      </div>
+    </div>
+
+    <h3>Every time</h3>
+    <ol class="steps">
+      <li>Plug in the label maker and press <b>Connect</b> above. The first time, choose <b>USB-SERIAL CH340</b>; Chrome remembers it after that.</li>
+      <li>Wait about 10 seconds while the pen homes itself, until the status reads <b>Ready</b>.</li>
+      <li>Pick a font, type a label (or switch to <b>List of labels</b>), and press <b>Print</b>. The joystick and screen on the label maker keep working too.</li>
     </ol>
-    <p class="hint" style="margin: 14px 0 0;">No label maker? The preview still works: it draws the same strokes the pen would.</p>
-  </details>
+
+    <h3>If something goes wrong</h3>
+    <dl class="trouble">
+      <dt>The label maker isn't in the Connect list</dt>
+      <dd>The computer needs the driver for its CH340 USB chip. Windows 10 and 11 usually install it automatically the first time; older Macs need it from the chip maker, <a href="https://www.wch-ic.com/">WCH</a>. Also try another cable: some only carry power.</dd>
+      <dt>"Couldn't open the label maker"</dt>
+      <dd>Another program has the port, usually the Arduino IDE's Serial Monitor. Close it and press Connect again.</dd>
+      <dt>Connected, but "No reply"</dt>
+      <dd>The label maker is still running its original code. Do the one-time setup above.</dd>
+      <dt>Want the original back?</dt>
+      <dd>Open the <a href="https://ide.crunchlabs.com/editor/label-maker">Label Maker in the Hack Pack IDE</a> and upload it from there.</dd>
+    </dl>
+  </section>
 
   <details class="card">
     <summary>Connection log</summary>
@@ -198,11 +313,20 @@
   <footer>
     <span>A–Z · a–z · 0–9 · ! ? , . # @ · up to 40 per label · Digital prints capitals</span>
     <nav>
-      <a href="https://github.com/dangervalentine/label-maker">Source</a>
+      <a href="https://www.crunchlabs.com/products/label">CrunchLabs Hack Pack</a>
       <a href="https://dangervalentine.com">dangervalentine.com</a>
     </nav>
   </footer>
 </main>
+
+<!-- The attribution pill shared by the sibling projects (see rotation's GithubAttribution). -->
+<a class="github-attribution" href="https://github.com/dangervalentine/label-maker" target="_blank" rel="noopener noreferrer"
+   aria-label="Built by @dangervalentine · GitHub: view the source (opens in a new tab)">
+  <svg class="github-attribution-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+  </svg>
+  <span>Built by <strong>@dangervalentine</strong> · GitHub</span>
+</a>
 
 <script src="fonts.js"></script>
 <script>
@@ -241,7 +365,7 @@ function strokes(text, font) {
   return { pts: out, width: x };
 }
 
-function drawStrokes(canvas, text, font, color, pad = 10) {
+function drawStrokes(canvas, text, font, color, pad = 10, glow = null) {
   const dpr = window.devicePixelRatio || 1;
   const { pts, width } = strokes(text, font);
   const cssH = parseFloat(getComputedStyle(canvas).height) || 44;
@@ -253,6 +377,7 @@ function drawStrokes(canvas, text, font, color, pad = 10) {
   const g = canvas.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, cssH);
+  if (glow) { g.shadowColor = glow; g.shadowBlur = 6; }
   g.strokeStyle = color; g.fillStyle = color; g.lineWidth = Math.max(1.2, s * 0.55);
   g.lineCap = "round"; g.lineJoin = "round";
   let prev = null;
@@ -298,7 +423,7 @@ function renderPreview() {
   $("count").textContent = `${$("text").value.length} / ${MAX_LEN}`;
   $("textHint").textContent = bad ? "Some characters can't be drawn and will print as spaces." : "";
   $("textHint").className = "hint" + (bad ? " warn" : "");
-  drawStrokes($("preview"), text || " ", fontIndex, css("--pen"), 12);
+  drawStrokes($("preview"), text || " ", fontIndex, css("--pen"), 12, css("--pen-glow"));
   $("estimate").textContent = text.trim() ? `about ${fmtTime(estimateSeconds(text, fontIndex))} to print` : "";
   updateButtons();
 }

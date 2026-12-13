@@ -2,9 +2,19 @@
 
 ![Label Maker: three strips of masking tape printed in Blackletter, Serif and Digital](art/label-maker.webp)
 
-New firmware and a browser front end for the [CrunchLabs Hack Pack](https://www.crunchlabs.com/) label maker, a small pen plotter that draws on masking tape.
+New firmware and a browser front end for the [CrunchLabs Hack Pack Label Maker](https://www.crunchlabs.com/products/label) (Hack Pack box 3), a small pen plotter that draws on masking tape.
 
 **Open the app:** https://dangervalentine.github.io/label-maker/
+
+## What you need
+
+- **The label maker**, built from the kit. The [product page](https://www.crunchlabs.com/products/label) and the [Hack Pack IDE](https://ide.crunchlabs.com/editor/label-maker) have the build and the stock code.
+- **A computer with Chrome or Edge** (Windows, Mac, Linux or ChromeOS). Firefox, Safari and phones don't support Web Serial.
+- **The USB cable** from the kit, plus masking tape and a pen in the holder.
+- **The [Arduino IDE](https://www.arduino.cc/en/software)** for a one-time firmware upload (below). The stock firmware doesn't understand the web app's commands.
+- **A CH340 driver**, only if the label maker doesn't show up as a serial port. Windows 10/11 usually installs it automatically; older Macs can get it from the chip maker, [WCH](https://www.wch-ic.com/).
+
+To go back to the stock firmware at any time, upload the Label Maker from the [Hack Pack IDE](https://ide.crunchlabs.com/editor/label-maker).
 
 ## What it adds
 

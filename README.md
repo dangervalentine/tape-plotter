@@ -1,10 +1,10 @@
-# Label Maker
+# Tape Plotter
 
-![Label Maker: three strips of masking tape printed in Blackletter, Serif and Digital](art/label-maker.webp)
+![Tape Plotter: a line drawing split across three strips of tape, beside labels printed in Blackletter, Serif and Digital](art/tape-plotter.webp)
 
-New firmware and a browser front end for the [CrunchLabs Hack Pack Label Maker](https://www.crunchlabs.com/products/label) (Hack Pack box 3), a small pen plotter that draws on masking tape.
+New firmware and a browser app that turn the [CrunchLabs Hack Pack Label Maker](https://www.crunchlabs.com/products/label) (Hack Pack box 3) into a pen plotter for tape. Print labels in three fonts, or turn a picture into line art and draw it strip by strip on the roll, then lay the strips back together into one image.
 
-**Open the app:** https://dangervalentine.github.io/label-maker/
+**Open the app:** https://dangervalentine.github.io/tape-plotter/
 
 ## What you need
 
@@ -18,10 +18,20 @@ To go back to the stock firmware at any time, upload the Label Maker from the [H
 
 ## What it adds
 
+### Labels
+
 - **Three fonts, picked from a menu at start-up:** Blackletter, Serif, and a 14-segment Digital face. Upper and lower case, digits, and `! ? , . # @`.
 - **Print from Chrome over USB:** type a label (or a whole list), see a preview drawn from the exact strokes the pen will follow, and press Print. Uses the Web Serial API, so there is nothing to install.
-- **Stable memory use:** the stock sketch filled 83% of the Uno's 2 KB of RAM before it started, which showed up as random glitches. Fonts and text now live in flash; this version uses about 38% of RAM.
+- **Stable memory use:** the stock sketch filled 83% of the Uno's 2 KB of RAM before it started, which showed up as random glitches. Fonts and text now live in flash; this version uses about 39% of RAM, drawing mode included.
 - **The joystick still works.** Choose a font with the joystick, type with up/down, print with the button. Push left on an empty label to get back to the font menu.
+
+### Drawings
+
+- **Picture to line art in the browser:** drop in a picture and the page traces its outlines. *Sharp edges* uses OpenCV.js (Canny edge detection); *Sketch* runs a small neural network ([informative-drawings](https://github.com/carolineec/informative-drawings), ONNX Runtime) for a hand-drawn look. Nothing is uploaded.
+- **Sized in inches, split into strips:** pick the size (up to 7" along the tape, 4" by default). Anything taller than one strip is cut into rows, and tall pictures can be turned sideways to use fewer strips. A position slider and *Fit to 1/2/3 rows* buttons balance the drawing across strips, with optional overlap.
+- **Strip by strip:** the X motor turns the spool, so the tape stays on the roll. After each row the plotter waits while you tear the strip off, then carries on when you press the joystick button or **Continue**. Every strip is the same length and has an alignment mark at each end for laying them back together.
+- **Preview first:** see the strips and the assembled drawing, with the stroke count and an estimated time, before anything moves. Progress shows on the page and the LCD while it draws.
+- **Calibration:** draw a test box, measure it with a ruler and enter the roll's diameter, and sizes come out true.
 
 ## Hardware
 
@@ -54,6 +64,18 @@ The page speaks a small line protocol at 9600 baud. You can type these into any 
 | `FONT <n>` | `OK FONT <n>` (0-based) |
 | `PRINT <text>` | `BUSY`, then `DONE` when the pen is finished (1 to 40 characters) |
 
+Drawings stream one move at a time. Steps run from 0 at the bottom of the tape to 3780 just under its top edge.
+
+| Send | Reply |
+|---|---|
+| `M <x> <y>` | `OK` after moving there with the pen up |
+| `D <x> <y>` | `OK` after drawing a line to there |
+| `MARK` | `OK` after an alignment mark across the tape at the current X |
+| `ROWEND <n> <total>` | `WAIT` while the strip is torn off, then `RESUMED` after the button or `CONTINUE` |
+| `CONTINUE` | ends the wait; `IGNORED` if nothing is waiting |
+| `DRAWEND` | `OK` once the pen is up and the motors are off |
+| `STOP` | `STOPPED`: pen up, drawing abandoned |
+
 Anything else gets `ERR <reason>`. Opening the port restarts the board; it homes the pen and sends `READY` after about 10 seconds.
 
 ## Changing the fonts
@@ -65,18 +87,43 @@ pip install Hershey-Fonts pillow
 python tools/make_fonts.py --preview preview.png
 ```
 
-Edit the `FONTS` list at the top of the script to swap a face (for example `hershey:futural` for a modern sans or `hershey:scripts` for cursive), then re-upload the sketch. Flash is the limit: the three current fonts bring the sketch to about 85% of the Uno's 32 KB.
+Edit the `FONTS` list at the top of the script to swap a face (for example `hershey:futural` for a modern sans or `hershey:scripts` for cursive), then re-upload the sketch. Flash is the limit: the three fonts and drawing mode bring the sketch to about 91% of the Uno's 32 KB.
+
+## Running it locally
+
+The page needs a real web server (ES modules and the Sketch model's worker don't run from `file://`), and Python's built-in server on Windows sends `.mjs` files with the wrong type. Use the included one:
+
+```sh
+python tools/serve.py 8770     # then open http://localhost:8770/
+```
+
+## Tests
+
+The drawing pipeline (tracing, strip layout, calibration and the print loop) has unit tests that run on Node 20 or newer:
+
+```sh
+npm test
+```
 
 ## Layout
 
 ```
 Label_fonts/   Arduino sketch and the generated fonts.h
 docs/          the web app, served by GitHub Pages
-tools/         font converter
-art/           title art and its HTML source
+docs/draw/     drawing mode: tracing, strip layout, preview, calibration and printing
+docs/vendor/   OpenCV.js and ONNX Runtime Web, loaded only when a drawing needs them
+docs/models/   the Sketch line-art model
+tests/         unit tests for docs/draw
+tools/         font converter and local server
+design/        drawing-mode design notes and plan
+art/           title art, its HTML source and the traced line drawing
 ```
 
 ## Credits
 
 - Based on the CrunchLabs LabelMaker code, MIT licensed. See [LICENSE](LICENSE).
 - Hershey fonts by Dr. A. V. Hershey (U.S. National Bureau of Standards, 1967), read through the [Hershey-Fonts](https://pypi.org/project/Hershey-Fonts/) Python package.
+- [OpenCV](https://opencv.org/) (OpenCV.js 4.10.0), Apache 2.0. See `docs/vendor/LICENSE-opencv.txt`.
+- [ONNX Runtime Web](https://onnxruntime.ai/) 1.31.1, MIT. See `docs/vendor/ort/LICENSE-onnxruntime.txt`.
+- The Sketch model is the contour style from [Learning to generate line drawings that convey geometry and semantics](https://github.com/carolineec/informative-drawings) (Chan, Durand and Isola, CVPR 2022), MIT. See `docs/models/LICENSE-informative-drawings.txt`.
+- Title art line drawing by Danger Valentine.

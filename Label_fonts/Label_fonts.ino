@@ -13,6 +13,7 @@
    - Positions are 'long' so long labels can't overflow
    - Letter scrolling wraps around (UP from '_' jumps to the end of the list)
    - Joystick LEFT on an empty label goes back to the font menu
+   - Drawing mode over USB: M / D / MARK / ROWEND / CONTINUE / DRAWEND / STOP
 */
 
 //////////////////////////////////////////////////
@@ -33,7 +34,7 @@ LiquidCrystal_I2C lcd(0x27, 16, 2);  // 16x2 LCD at I2C address 0x27
 ezButton button1(14);  // joystick button
 
 #define INIT_MSG   F("Initializing...")
-#define MODE_NAME  F("   LABELMAKER   ")
+#define MODE_NAME  F("  TAPE PLOTTER  ")
 #define FONT_MENU  F("  CHOOSE FONT:  ")
 #define PRINT_CONF F("  PRINT LABEL?  ")
 #define PRINTING   F("    PRINTING    ")
@@ -44,6 +45,11 @@ ezButton button1(14);  // joystick button
 const long Y_TRAVEL = 3220;                       // Y motor steps from bottom to top of the writing area
 const float X_UNIT = (Y_TRAVEL / 3.5) / FONT_YTOP; // X steps per font unit  (Y screw moves ~3.5x less per step)
 const float Y_UNIT = (float)Y_TRAVEL / FONT_YTOP;  // Y steps per font unit
+// Drawings use more of the tape than letters do: from the carriage's bottom stop up to just
+// under the tape's top edge (tick test: 3820 ran over the edge; 3720 and 3760 left a thin gap
+// when strips were stacked, so 3780).
+// Must match Y_DRAW in docs/draw/layout.js.
+const long Y_DRAW_MAX = 3780;
 const int LETTER_GAP = 2;                         // extra font units between letters
 
 // Joystick
@@ -90,6 +96,11 @@ int joystickX, joystickY;
 char serialBuf[64];
 uint8_t serialLen = 0;
 
+// Drawing mode: the page drives the pen with M/D/MARK and the joystick is ignored,
+// except for its button during a ROWEND wait.
+bool drawMode = false;
+bool rowWait = false;
+
 //////////////////////////////////////////////////
               //  S E T U P  //
 //////////////////////////////////////////////////
@@ -128,6 +139,11 @@ void setup() {
 void loop() {
   pollSerial();
   button1.loop();
+
+  if (drawMode) {
+    if (rowWait && button1.isPressed()) resumeRow();
+    return;
+  }
 
   joystickX = analogRead(joystickXPin);
   joystickY = analogRead(joystickYPin);
@@ -268,6 +284,15 @@ void loop() {
 //   FONTS          -> FONTS Blackletter|Serif|Digital
 //   FONT <n>       -> OK FONT <n>          (0-based font number)
 //   PRINT <text>   -> BUSY ... DONE        (text up to 40 characters)
+// Drawing (positions are motor steps; y 0 = bottom stop, Y_DRAW_MAX = just under the tape's top):
+//   M <x> <y>      -> OK                   pen up, move
+//   D <x> <y>      -> OK                   pen down, draw
+//   MARK           -> OK                   full-height alignment line at the current x
+//   ROWEND <n> <t> -> WAIT ... RESUMED     row done: wait for the button or CONTINUE
+//   CONTINUE       -> (RESUMED)            same as pressing the button during a ROWEND wait
+//                  -> IGNORED              outside a wait (a second click of Continue is harmless)
+//   DRAWEND        -> OK                   pen up, motors off, back to the menu
+//   STOP           -> STOPPED              same as DRAWEND, at any time
 // Anything else    -> ERR <reason>
 void pollSerial() {
   while (Serial.available()) {
@@ -321,6 +346,69 @@ void handleCommand(char* cmd) {
     // Return the screen to the typing view; anything typed with the joystick is kept.
     currentState = Editing;
     prevState = Printing;
+
+  } else if ((cmd[0] == 'M' || cmd[0] == 'D') && cmd[1] == ' ') {
+    char* end;
+    long x = strtol(cmd + 2, &end, 10);
+    if (end == cmd + 2 || *end != ' ') {
+      Serial.println(F("ERR usage: M|D x y"));
+      return;
+    }
+    char* yText = end + 1;
+    long y = strtol(yText, &end, 10);
+    if (end == yText || *end) {
+      Serial.println(F("ERR usage: M|D x y"));
+      return;
+    }
+    if (y < 0) y = 0;
+    if (y > Y_DRAW_MAX) y = Y_DRAW_MAX;
+    startDrawMode();
+    line(x, y, cmd[0] == 'D');
+    Serial.println(F("OK"));
+
+  } else if (strcmp_P(cmd, PSTR("MARK")) == 0) {
+    startDrawMode();
+    line(xpos, 0, false);
+    line(xpos, Y_DRAW_MAX, true);
+    plot(false);
+    Serial.println(F("OK"));
+
+  } else if (strncmp_P(cmd, PSTR("ROWEND "), 7) == 0) {
+    int n = atoi(cmd + 7);
+    char* sp = strchr(cmd + 7, ' ');
+    int total = sp ? atoi(sp + 1) : 0;
+    line(xpos, 0, false);
+    releaseMotors();
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print(F("ROW "));
+    lcd.print(n);
+    lcd.print('/');
+    lcd.print(total);
+    lcd.print(F(" DONE"));
+    lcd.setCursor(0, 1);
+    lcd.print(F("TEAR, PRESS BTN"));
+    drawMode = true;
+    rowWait = true;
+    Serial.println(F("WAIT"));
+
+  } else if (strcmp_P(cmd, PSTR("CONTINUE")) == 0) {
+    if (!rowWait) {
+      // A double click on the page's Continue sends a second CONTINUE while the first resume
+      // is still re-homing. Not ERR: the page's move waiters treat ERR as a failure and would
+      // abort the job. Nothing waits for IGNORED.
+      Serial.println(F("IGNORED"));
+      return;
+    }
+    resumeRow();
+
+  } else if (strcmp_P(cmd, PSTR("DRAWEND")) == 0) {
+    endDrawMode();
+    Serial.println(F("OK"));
+
+  } else if (strcmp_P(cmd, PSTR("STOP")) == 0) {
+    endDrawMode();
+    Serial.println(F("STOPPED"));
 
   } else {
     Serial.println(F("ERR unknown command"));
@@ -376,6 +464,43 @@ void printLabel(const char* label) {
   yStepper.step(-2250);                    // re-home Y against the bottom (same as stock)
   releaseMotors();
   lcd.clear();
+}
+
+// Drawing mode helpers ----------------------------------------------------------
+void startDrawMode() {
+  if (drawMode) return;
+  drawMode = true;
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(F("    DRAWING     "));
+}
+
+// The user has torn off the strip: the fresh tape under the pen is the next row's x = 0.
+void resumeRow() {
+  rowWait = false;
+  // Answer first so the button feels instant: the screen and the page update now, and the
+  // page's next command simply waits in the serial buffer until re-homing is done.
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(F("  NEXT ROW...   "));
+  Serial.println(F("RESUMED"));
+  yStepper.step(-2250);   // re-home Y against the bottom, as printLabel does
+  xpos = 0;
+  ypos = 0;
+  releaseMotors();
+  lcd.setCursor(0, 0);
+  lcd.print(F("    DRAWING     "));
+}
+
+void endDrawMode() {
+  line(xpos, 0, false);
+  xpos = 0;
+  ypos = 0;
+  releaseMotors();
+  drawMode = false;
+  rowWait = false;
+  currentState = MainMenu;
+  prevState = Printing;   // forces the menu to redraw
 }
 
 void plotText(const char* str) {

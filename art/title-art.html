@@ -1,9 +1,14 @@
 <!doctype html>
 <!--
   Title art for the portfolio card and the README (1280 x 720).
-  The three label strips are drawn from docs/fonts.js, the same stroke data the plotter prints.
-  Render: serve the repo root (python -m http.server), open /art/title-art.html in a
-  1280 x 720 viewport, and screenshot it once <body data-ready="1"> is set.
+  Left: a line drawing plotted as three strips of tape and laid back together, with the small
+  misalignment real strips have and the pen's alignment marks at both ends of each strip. The
+  strokes in line-art-strokes.js come from line-art-source.png through docs/draw/strokes.js,
+  the app's own tracer.
+  Right: three labels drawn from docs/fonts.js, the same stroke data the plotter prints.
+  Render: serve the repo root (python tools/serve.py serves docs/ only, so use
+  python -m http.server), open /art/title-art.html in a 1280 x 720 viewport, and screenshot it
+  once <body data-ready="1"> is set.
 -->
 <html lang="en">
 <head>
@@ -23,39 +28,53 @@
        background: linear-gradient(180deg, #ffffff 30%, #d9f2ee 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .panel { position: absolute; left: 130px; top: 228px; width: 1020px; height: 372px; border-radius: 18px;
            background: rgb(10 29 48 / .85); border: 1px solid #1d3b53; box-shadow: 0 30px 60px -30px rgb(0 0 0 / .9); }
-  .strip { position: absolute; left: 48px; right: 48px; height: 84px; }
-  .strip canvas { position: absolute; left: 0; top: 0; width: 100%; height: 84px; display: block; border-radius: 3px;
+  .strip { position: absolute; }
+  .strip canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; border-radius: 3px;
                   background: #0b2942; border-top: 2px solid #2c4f6b; border-bottom: 2px solid #2c4f6b; box-sizing: border-box;
                   box-shadow: inset 0 1px 0 rgb(127 219 202 / .1), 0 12px 22px -12px rgb(0 0 0 / .9); }
-  .tag { position: absolute; right: -2px; top: -22px; font-size: 12px; letter-spacing: .3em; color: #8badc1; }
+  .tag { position: absolute; top: -22px; font-size: 12px; letter-spacing: .3em; color: #8badc1; white-space: nowrap; }
+  .tag.r { right: -2px; } .tag.l { left: 0; }
+  .divider { position: absolute; left: 370px; top: 40px; bottom: 40px; border-left: 1px dashed #1d3b53; }
   .footer { position: absolute; bottom: 52px; width: 100%; text-align: center; font-size: 15px; letter-spacing: .42em; color: #8badc1; }
 </style>
 </head>
 <body>
-  <div class="eyebrow">PEN PLOTTER LABELS</div>
-  <h1>LABEL MAKER</h1>
+  <div class="eyebrow">LABELS AND DRAWINGS ON TAPE</div>
+  <h1>TAPE PLOTTER</h1>
   <div class="panel">
-    <div class="strip" style="top: 44px"><span class="tag">BLACKLETTER</span><canvas data-font="0" data-text="Workshop Tools"></canvas></div>
-    <div class="strip" style="top: 154px"><span class="tag">SERIF</span><canvas data-font="1" data-text="Spices and Herbs"></canvas></div>
-    <div class="strip" style="top: 264px"><span class="tag">DIGITAL</span><canvas data-font="2" data-text="BIN 042"></canvas></div>
+    <!-- Three strips of one drawing: data-row is the strip's slice, data-dx its misalignment. -->
+    <div class="strip" style="left: 42px; top: 46px; width: 296px; height: 92px"><span class="tag l">DRAWING · 3 STRIPS</span><canvas data-row="0" data-dx="0"></canvas></div>
+    <div class="strip" style="left: 46px; top: 141px; width: 296px; height: 92px"><canvas data-row="1" data-dx="4"></canvas></div>
+    <div class="strip" style="left: 39px; top: 236px; width: 296px; height: 92px"><canvas data-row="2" data-dx="-3"></canvas></div>
+    <div class="divider"></div>
+    <div class="strip" style="left: 402px; top: 44px; width: 578px; height: 84px"><span class="tag r">BLACKLETTER</span><canvas data-font="0" data-text="Workshop Tools"></canvas></div>
+    <div class="strip" style="left: 402px; top: 154px; width: 578px; height: 84px"><span class="tag r">SERIF</span><canvas data-font="1" data-text="Spices"></canvas></div>
+    <div class="strip" style="left: 402px; top: 264px; width: 578px; height: 84px"><span class="tag r">DIGITAL</span><canvas data-font="2" data-text="BIN 042"></canvas></div>
   </div>
-  <div class="footer">ARDUINO · WEB SERIAL · HERSHEY FONTS</div>
+  <div class="footer">ARDUINO · WEB SERIAL · OPENCV.JS · HERSHEY FONTS</div>
 
 <script src="../docs/fonts.js"></script>
+<script src="line-art-strokes.js"></script>
 <script>
-  const F = window.LABEL_FONTS, GAP = 2;
-  for (const c of document.querySelectorAll("canvas")) {
-    const font = +c.dataset.font, text = c.dataset.text;
-    const f = F.fonts[font], dpr = 2, W = c.clientWidth, H = c.clientHeight, pad = 10;
+  function pen(c) {
+    const dpr = 2, W = c.clientWidth, H = c.clientHeight;
     c.width = W * dpr; c.height = H * dpr;
     const g = c.getContext("2d"); g.scale(dpr, dpr);
-    const s = (H - pad * 2) / F.ytop;
     // Mint ink with a soft mint bloom, same as the web page's preview.
     g.strokeStyle = "#7fdbca"; g.fillStyle = "#7fdbca";
     g.shadowColor = "rgb(127 219 202 / .45)"; g.shadowBlur = 6;
-    g.lineWidth = Math.max(2, s * 0.7); g.lineCap = g.lineJoin = "round";
+    g.lineCap = g.lineJoin = "round";
+    return { g, W, H };
+  }
+
+  // ---- labels, from the plotter's own font data
+  const F = window.LABEL_FONTS, GAP = 2;
+  for (const c of document.querySelectorAll("canvas[data-font]")) {
+    const { g, H } = pen(c), f = F.fonts[+c.dataset.font], pad = 10;
+    const s = (H - pad * 2) / F.ytop;
+    g.lineWidth = Math.max(2, s * 0.7);
     let x = 0, prev = null; g.beginPath();
-    for (const ch of text) {
+    for (const ch of c.dataset.text) {
       let ci = F.charset.indexOf(ch); if (ci < 0) ci = F.charset.indexOf(" ");
       for (let p = f.idx[ci]; p < f.idx[ci + 1]; p++) {
         const bx = f.pts[2 * p], by = f.pts[2 * p + 1];
@@ -69,6 +88,22 @@
       x += f.w[ci] + GAP;
     }
     g.stroke();
+  }
+
+  // ---- the drawing, scaled to three strips tall and cut into one slice per strip
+  const D = window.ART_DRAWING, ROWS = 3, MARGIN = 5;
+  for (const c of document.querySelectorAll("canvas[data-row]")) {
+    const { g, W, H } = pen(c), row = +c.dataset.row, dx = +c.dataset.dx;
+    g.lineWidth = 2.4;
+    // The pen's alignment marks at both ends of every strip
+    g.beginPath(); g.moveTo(9, 3); g.lineTo(9, H - 3); g.moveTo(W - 9, 3); g.lineTo(W - 9, H - 3); g.stroke();
+    const s = (ROWS * H - 2 * MARGIN) / D.h, ox = (W - D.w * s) / 2 - dx, oy = MARGIN - row * H;
+    g.save(); g.beginPath(); g.rect(0, 2, W, H - 4); g.clip();
+    g.beginPath();
+    for (const st of D.strokes) {
+      st.forEach(([x, y], i) => (i ? g.lineTo : g.moveTo).call(g, ox + x * s, oy + y * s));
+    }
+    g.stroke(); g.restore();
   }
   document.body.dataset.ready = "1";
 </script>

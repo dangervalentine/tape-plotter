@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label Maker</title>
+<meta name="description" content="Design a label, preview the exact pen strokes, and print it on a CrunchLabs Hack Pack label maker over USB, straight from Chrome.">
+<meta name="theme-color" content="#011627">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Night Owl, matching dangervalentine.com (app/globals.css there). */
+  :root {
+    --background: #011627;
+    --surface: #0a1d30;
+    --raised: #122a3d;
+    --edge: #1d3b53;
+    --edge-strong: #2c4f6b;
+    --band: #081f31;
+    --foreground: #d6deeb;
+    --heading: #ffffff;
+    --muted: #8badc1;
+    --accent: #7fdbca;
+    --accent-alt: #82aaff;
+    --warn: #ecc48d;
+    --err: #ef5350;
+
+    /* The plotter's own colours: masking tape and a blue pen. */
+    --tape: #e8dcb8;
+    --tape-edge: #c9b98d;
+    --pen: #1f3b8f;
+
+    --shadow-control: inset 0 1px 0 0 rgb(127 219 202 / 0.1), 0 1px 1px 0 rgb(1 10 23 / 0.5),
+      0 3px 8px -3px rgb(1 10 23 / 0.9);
+    --shadow-control-hover: inset 0 1px 0 0 rgb(127 219 202 / 0.18), 0 1px 1px 0 rgb(1 10 23 / 0.5),
+      0 10px 20px -8px rgb(0 0 0 / 0.95), 0 0 22px -6px rgb(127 219 202 / 0.45);
+    --shadow-control-active: inset 0 2px 4px 0 rgb(1 10 23 / 0.75);
+
+    --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  html { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--foreground);
+    background: radial-gradient(ellipse at 50% -10%, #0b2440 0%, var(--background) 55%) fixed, var(--background);
+    font: 15px/1.55 var(--sans);
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 16px 56px; }
+
+  .eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .32em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+  header { display: flex; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 28px; }
+  header .intro { flex: 1 1 420px; }
+  h1 { font-size: clamp(34px, 6vw, 52px); line-height: 1; margin: 0; color: var(--heading); font-weight: 700; letter-spacing: -.02em; }
+  .lede { color: var(--muted); margin: 14px 0 0; max-width: 56ch; }
+  .conn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px;
+          background: var(--band); border: 1px solid var(--edge); font: 500 12px/1 var(--mono); color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--edge-strong); }
+  .pill.ok { color: var(--accent); } .pill.ok .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .pill.busy { color: var(--warn); } .pill.busy .dot { background: var(--warn); animation: pulse 1s infinite; }
+  .pill.err { color: var(--err); } .pill.err .dot { background: var(--err); }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  /* Every pressable thing is the page's own surface picked up off the page. */
+  button {
+    font: 500 14px/1 var(--sans); color: var(--foreground); cursor: pointer;
+    background: var(--raised); border: 1px solid var(--edge); border-radius: 10px; padding: 11px 16px;
+    box-shadow: var(--shadow-control); transition: background .15s, box-shadow .15s, color .15s;
+  }
+  button:hover:not(:disabled) { background: var(--edge); box-shadow: var(--shadow-control-hover); }
+  button:active:not(:disabled) { box-shadow: var(--shadow-control-active); }
+  button.primary { color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.link { background: none; border: 0; box-shadow: none; padding: 4px 2px; color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+  button.link:hover:not(:disabled) { background: none; box-shadow: none; color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .card { background: var(--surface); border: 1px solid var(--edge); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+  .card > h2 { font: 500 12px/1 var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+
+  .fonts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .font-opt { text-align: left; padding: 12px 14px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; line-height: 1.2; }
+  .font-opt canvas { width: 100%; height: 44px; display: block; }
+  .font-opt span { font: 500 11px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+  .font-opt[aria-pressed="true"] { border-color: var(--accent); box-shadow: var(--shadow-control), 0 0 0 1px var(--accent) inset, 0 0 22px -8px rgb(127 219 202 / .6); }
+  .font-opt[aria-pressed="true"] span { color: var(--accent); }
+
+  .tabs { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 16px; background: var(--band); border: 1px solid var(--edge); border-radius: 12px; }
+  .tabs button { box-shadow: none; background: transparent; border-color: transparent; padding: 9px 14px; color: var(--muted); }
+  .tabs button:hover:not(:disabled) { box-shadow: none; background: var(--raised); color: var(--foreground); }
+  .tabs button[aria-selected="true"] { background: var(--raised); border-color: var(--edge); color: var(--heading); box-shadow: var(--shadow-control); }
+
+  input[type=text], textarea {
+    font: inherit; color: var(--heading); width: 100%; padding: 12px 14px; border-radius: 10px;
+    border: 1px solid var(--edge); background: var(--background);
+  }
+  input[type=text] { font-size: 19px; }
+  input::placeholder, textarea::placeholder { color: #5f7e95; }
+  textarea { min-height: 150px; resize: vertical; font: 14px/1.6 var(--mono); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .hint { font: 12px/1.4 var(--mono); color: var(--muted); }
+  .hint.warn { color: var(--warn); }
+
+  .tape-wrap { overflow-x: auto; padding: 10px 0 4px; }
+  .tape { display: block; height: 120px; background: var(--tape); border-top: 2px solid var(--tape-edge); border-bottom: 2px solid var(--tape-edge);
+          border-radius: 3px; box-shadow: 0 10px 24px -12px rgb(0 0 0 / .8); }
+
+  .queue { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 6px; }
+  .queue li { display: flex; gap: 12px; align-items: center; padding: 9px 12px; border-radius: 8px; background: var(--band); border: 1px solid var(--edge); }
+  .queue .st { width: 76px; font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .queue .st.done { color: var(--accent); } .queue .st.printing { color: var(--warn); } .queue .st.error { color: var(--err); }
+
+  details.card summary { cursor: pointer; font: 500 12px/1 var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--muted); }
+  details.card[open] summary { margin-bottom: 14px; }
+  details.card ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+  pre#log { max-height: 220px; overflow: auto; font: 12px/1.5 var(--mono); background: var(--background); border: 1px solid var(--edge); padding: 12px; border-radius: 8px; margin: 0; white-space: pre-wrap; color: var(--muted); }
+  code { font: .92em var(--mono); color: var(--accent); }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  a:hover { color: var(--heading); }
+
+  .banner { padding: 12px 14px; border-radius: 10px; background: rgb(239 83 80 / .08); border: 1px solid rgb(239 83 80 / .5); margin-bottom: 16px; display: none; }
+  footer { margin-top: 28px; display: flex; gap: 8px 18px; flex-wrap: wrap; justify-content: space-between; font: 12px/1.6 var(--mono); color: var(--muted); }
+  footer nav { display: flex; gap: 18px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="intro">
+      <p class="eyebrow">Pen plotter labels</p>
+      <h1>Label Maker</h1>
+      <p class="lede">Design a label, preview the exact pen strokes, and print it on a CrunchLabs Hack Pack label maker over USB, straight from Chrome.</p>
+    </div>
+    <div class="conn">
+      <div class="pill" id="status"><span class="dot"></span><span id="statusText">Not connected</span></div>
+      <button class="primary" id="connectBtn">Connect</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="card">
+    <h2>Font</h2>
+    <div class="fonts" id="fonts"></div>
+  </section>
+
+  <section class="card">
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" id="tabSingle">One label</button>
+      <button role="tab" aria-selected="false" id="tabBatch">List of labels</button>
+    </div>
+
+    <div id="single">
+      <input type="text" id="text" maxlength="40" placeholder="Type a label" autocomplete="off" spellcheck="false" value="Workshop Tools" aria-label="Label text">
+      <div class="row" style="justify-content: space-between; margin-top: 8px;">
+        <span class="hint" id="textHint"></span>
+        <span class="hint" id="count"></span>
+      </div>
+      <div class="tape-wrap"><canvas class="tape" id="preview" aria-label="Preview of the label as the pen will draw it"></canvas></div>
+      <div class="row" style="margin-top: 14px;">
+        <button class="primary" id="printBtn" disabled>Print label</button>
+        <span class="hint" id="estimate"></span>
+      </div>
+    </div>
+
+    <div id="batch" hidden>
+      <textarea id="list" placeholder="One label per line, e.g.&#10;Flour&#10;Sugar&#10;Rice&#10;Oats" spellcheck="false" aria-label="Labels, one per line"></textarea>
+      <div class="row" style="margin-top: 12px;">
+        <button class="primary" id="printAllBtn" disabled>Print all</button>
+        <button id="stopBtn" disabled>Stop after current</button>
+        <span class="hint" id="batchHint"></span>
+      </div>
+      <ul class="queue" id="queue"></ul>
+    </div>
+  </section>
+
+  <details class="card">
+    <summary>First time here?</summary>
+    <ol>
+      <li>Upload the <code>Label_fonts</code> sketch from the <a href="https://github.com/dangervalentine/label-maker">repository</a> to the label maker (board: Arduino Uno).</li>
+      <li>Plug the label maker into this computer with USB and open this page in Chrome or Edge.</li>
+      <li>Press <b>Connect</b> and choose <b>USB-SERIAL CH340</b>. The pen homes itself, then the status reads <b>Ready</b>.</li>
+      <li>Pick a font, type a label, and press <b>Print label</b>. Chrome remembers the device, so next time Connect skips the picker.</li>
+    </ol>
+    <p class="hint" style="margin: 14px 0 0;">No label maker? The preview still works: it draws the same strokes the pen would.</p>
+  </details>
+
+  <details class="card">
+    <summary>Connection log</summary>
+    <pre id="log"></pre>
+  </details>
+
+  <footer>
+    <span>A–Z · a–z · 0–9 · ! ? , . # @ · up to 40 per label · Digital prints capitals</span>
+    <nav>
+      <a href="https://github.com/dangervalentine/label-maker">Source</a>
+      <a href="https://dangervalentine.com">dangervalentine.com</a>
+    </nav>
+  </footer>
+</main>
+
+<script src="fonts.js"></script>
+<script>
+"use strict";
+const F = window.LABEL_FONTS;
+const MAX_LEN = 40;
+const GAP = 2;                       // must match LETTER_GAP in the sketch
+const X_UNIT = (3220 / 3.5) / F.ytop, Y_UNIT = 3220 / F.ytop;   // motor steps per font unit
+const X_SPS = 2048 * 10 / 60, Y_SPS = 2048 * 12 / 60;           // steps per second (stepper speeds)
+const USB_FILTERS = [{ usbVendorId: 0x1a86 }, { usbVendorId: 0x2341 }, { usbVendorId: 0x2a03 }];
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+let fontIndex = 0;
+let port = null, writer = null, connected = false, busy = false, stopRequested = false;
+let waiters = [];   // {test(line) -> bool, resolve, reject, timer}
+
+// ------------------------------------------------------------------ text + preview
+function clean(s) {
+  let bad = false;
+  const out = [...s].map(c => (F.charset.includes(c) ? c : (bad = true, " "))).join("");
+  return { text: out.slice(0, MAX_LEN), bad };
+}
+
+function strokes(text, font) {
+  // Decode exactly what the Arduino will draw: [{x,y,down}] in font units, plus total width.
+  const f = F.fonts[font], out = []; let x = 0;
+  for (const ch of text) {
+    let ci = F.charset.indexOf(ch); if (ci < 0) ci = F.charset.indexOf(" ");
+    for (let p = f.idx[ci]; p < f.idx[ci + 1]; p++) {
+      const bx = f.pts[2 * p], by = f.pts[2 * p + 1];
+      out.push({ x: x + (bx & 0x7f), y: by, down: !(bx & 0x80) });
+    }
+    x += f.w[ci] + GAP;
+  }
+  return { pts: out, width: x };
+}
+
+function drawStrokes(canvas, text, font, color, pad = 10) {
+  const dpr = window.devicePixelRatio || 1;
+  const { pts, width } = strokes(text, font);
+  const cssH = parseFloat(getComputedStyle(canvas).height) || 44;
+  const s = (cssH - pad * 2) / F.ytop;
+  const isTape = canvas.classList.contains("tape");
+  const w = isTape ? Math.max(canvas.parentElement.clientWidth - 1, Math.ceil(width * s + pad * 2)) : canvas.clientWidth;
+  if (isTape) canvas.style.width = w + "px";
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, cssH);
+  g.strokeStyle = color; g.fillStyle = color; g.lineWidth = Math.max(1.2, s * 0.55);
+  g.lineCap = "round"; g.lineJoin = "round";
+  let prev = null;
+  g.beginPath();
+  for (const p of pts) {
+    const X = pad + p.x * s, Y = cssH - pad - p.y * s;
+    if (p.down && prev) {
+      if (prev.X === X && prev.Y === Y) { g.moveTo(X + g.lineWidth / 2, Y); g.arc(X, Y, g.lineWidth / 2, 0, 7); }
+      else { g.moveTo(prev.X, prev.Y); g.lineTo(X, Y); }
+    }
+    prev = { X, Y };
+  }
+  g.stroke();
+}
+
+function estimateSeconds(text, font) {
+  const { pts } = strokes(text, font);
+  let t = 0, px = 0, py = 0, pen = false;
+  for (const p of pts) {
+    t += Math.abs(p.x - px) * X_UNIT / X_SPS + Math.abs(p.y - py) * Y_UNIT / Y_SPS;
+    if (p.down !== pen) { t += 0.05; pen = p.down; }
+    px = p.x; py = p.y;
+  }
+  return t + 8;   // + feed and re-home
+}
+const fmtTime = (s) => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+
+function renderFonts() {
+  const box = $("fonts"); box.innerHTML = "";
+  F.fonts.forEach((f, i) => {
+    const b = document.createElement("button");
+    b.className = "font-opt"; b.setAttribute("aria-pressed", i === fontIndex);
+    b.innerHTML = `<canvas></canvas><span></span>`;
+    b.lastChild.textContent = f.name;
+    b.onclick = () => selectFont(i);
+    box.appendChild(b);
+    requestAnimationFrame(() => drawStrokes(b.querySelector("canvas"), "Label 123", i, css("--foreground"), 4));
+  });
+}
+
+function renderPreview() {
+  const { text, bad } = clean($("text").value);
+  $("count").textContent = `${$("text").value.length} / ${MAX_LEN}`;
+  $("textHint").textContent = bad ? "Some characters can't be drawn and will print as spaces." : "";
+  $("textHint").className = "hint" + (bad ? " warn" : "");
+  drawStrokes($("preview"), text || " ", fontIndex, css("--pen"), 12);
+  $("estimate").textContent = text.trim() ? `about ${fmtTime(estimateSeconds(text, fontIndex))} to print` : "";
+  updateButtons();
+}
+
+async function selectFont(i) {
+  fontIndex = i;
+  [...$("fonts").children].forEach((b, j) => b.setAttribute("aria-pressed", j === i));
+  renderPreview();
+  if (connected && !busy) { try { await command(`FONT ${i}`, l => l.startsWith("OK FONT") || l.startsWith("ERR"), 3000); } catch (e) { log("! " + e.message); } }
+}
+
+// ------------------------------------------------------------------ serial
+function log(line) {
+  const el = $("log"); el.textContent += line + "\n";
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+function setStatus(kind, text) { $("status").className = "pill " + kind; $("statusText").textContent = text; }
+function showBanner(html) { $("banner").innerHTML = html; $("banner").style.display = html ? "block" : "none"; }
+
+function waitFor(test, ms) {
+  return new Promise((resolve, reject) => {
+    const w = { test, resolve, reject };
+    w.timer = setTimeout(() => { waiters = waiters.filter(x => x !== w); reject(new Error("No reply from the label maker")); }, ms);
+    waiters.push(w);
+  });
+}
+function onLine(line) {
+  log("< " + line);
+  for (const w of [...waiters]) if (w.test(line)) { clearTimeout(w.timer); waiters = waiters.filter(x => x !== w); w.resolve(line); }
+}
+async function send(line) { log("> " + line); await writer.write(new TextEncoder().encode(line + "\n")); }
+async function command(line, test, ms) { const p = waitFor(test, ms); await send(line); return p; }
+
+async function readLoop() {
+  const decoder = new TextDecoder(); let buf = "";
+  while (port && port.readable) {
+    const reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).replace(/\r$/, ""); buf = buf.slice(i + 1); if (l) onLine(l); }
+      }
+    } catch (e) { log("! " + e.message); break; }
+    finally { reader.releaseLock(); }
+  }
+  disconnected();
+}
+
+async function knownPort() {
+  if (!("serial" in navigator)) return null;
+  const ports = await navigator.serial.getPorts();
+  return ports[0] || null;
+}
+async function refreshConnectLabel() {
+  if (port) return;
+  const known = await knownPort();
+  $("connectBtn").textContent = known ? "Reconnect" : "Connect";
+  $("forgetBtn").hidden = !known;
+}
+
+function disconnected() {
+  connected = false; busy = false; writer = null; port = null;
+  setStatus("", "Not connected"); updateButtons(); refreshConnectLabel();
+}
+
+async function connect() {
+  if (!("serial" in navigator)) return;
+  if (port) { try { writer?.releaseLock(); await port.close(); } catch {} disconnected(); return; }
+
+  // A device approved on an earlier visit opens without the picker.
+  let chosen = await knownPort();
+  if (!chosen) {
+    try { chosen = await navigator.serial.requestPort({ filters: USB_FILTERS }); }
+    catch { return; }   // picker closed
+  }
+  try {
+    await chosen.open({ baudRate: 9600 });
+  } catch (e) {
+    setStatus("err", "Port busy");
+    showBanner("Couldn't open the label maker. Close the Arduino IDE's Serial Monitor (or anything else using the port) and try again.");
+    return;
+  }
+  port = chosen;
+  showBanner("");
+  writer = port.writable.getWriter();
+  $("connectBtn").textContent = "Disconnect";
+  $("forgetBtn").hidden = true;
+  setStatus("busy", "Homing the pen");
+  readLoop();
+  // Opening the port restarts the board; it homes the pen and then says READY.
+  const ready = waitFor(l => l === "READY", 20000);
+  const pinger = setInterval(() => send("PING").catch(() => {}), 4000);
+  try {
+    await ready;
+    clearInterval(pinger);
+    const fonts = await command("FONTS", l => l.startsWith("FONTS "), 3000);
+    const names = fonts.slice(6).split("|");
+    if (names.join() !== F.fonts.map(f => f.name).join()) {
+      showBanner("The fonts on the label maker don't match this page. Upload the latest <code>Label_fonts</code> sketch from the repository.");
+    }
+    connected = true; setStatus("ok", "Ready");
+    await command(`FONT ${fontIndex}`, l => l.startsWith("OK FONT") || l.startsWith("ERR"), 3000);
+  } catch (e) {
+    clearInterval(pinger);
+    setStatus("err", "No reply");
+    showBanner("Connected, but the label maker didn't answer. Make sure the <b>Label_fonts</b> sketch is uploaded, then Disconnect and Connect again.");
+  }
+  updateButtons();
+}
+
+async function forgetDevice() {
+  const known = await knownPort();
+  if (known?.forget) await known.forget();
+  refreshConnectLabel();
+}
+
+async function printOne(text) {
+  await command(`FONT ${fontIndex}`, l => l.startsWith("OK FONT") || l.startsWith("ERR"), 3000);
+  const r = await command(`PRINT ${text}`, l => l === "DONE" || l.startsWith("ERR"), 30 * 60 * 1000);
+  if (r.startsWith("ERR")) throw new Error(r.slice(4));
+}
+
+async function printSingle() {
+  const { text } = clean($("text").value);
+  if (!text.trim()) return;
+  busy = true; updateButtons(); setStatus("busy", "Printing");
+  try { await printOne(text); setStatus("ok", "Ready"); }
+  catch (e) { setStatus("err", e.message); log("! " + e.message); }
+  busy = false; updateButtons();
+}
+
+async function printAll() {
+  const items = $("list").value.split("\n").map(l => clean(l.trim()).text).filter(l => l.trim());
+  if (!items.length) return;
+  const q = $("queue"); q.innerHTML = "";
+  const rows = items.map(t => { const li = document.createElement("li"); li.innerHTML = `<span class="st">queued</span><span></span>`; li.lastChild.textContent = t; q.appendChild(li); return li.firstChild; });
+  busy = true; stopRequested = false; updateButtons();
+  for (let i = 0; i < items.length; i++) {
+    if (stopRequested) { rows.slice(i).forEach(r => r.textContent = "skipped"); break; }
+    rows[i].textContent = "printing"; rows[i].className = "st printing";
+    setStatus("busy", `Printing ${i + 1} of ${items.length}`);
+    try { await printOne(items[i]); rows[i].textContent = "done"; rows[i].className = "st done"; }
+    catch (e) { rows[i].textContent = "error"; rows[i].className = "st error"; log("! " + e.message); }
+  }
+  busy = false; setStatus(connected ? "ok" : "", connected ? "Ready" : "Not connected"); updateButtons();
+}
+
+function updateButtons() {
+  const can = connected && !busy;
+  $("printBtn").disabled = !can || !clean($("text").value).text.trim();
+  $("printAllBtn").disabled = !can || !$("list").value.trim();
+  $("stopBtn").disabled = !busy;
+  const labels = $("list").value.split("\n").map(l => clean(l.trim()).text).filter(l => l.trim());
+  const secs = labels.reduce((a, t) => a + estimateSeconds(t, fontIndex), 0);
+  $("batchHint").textContent = labels.length ? `${labels.length} label${labels.length > 1 ? "s" : ""} · about ${fmtTime(secs)}` : "";
+}
+
+// ------------------------------------------------------------------ wiring
+const forget = document.createElement("button");
+forget.id = "forgetBtn"; forget.className = "link"; forget.hidden = true; forget.textContent = "Use a different device";
+forget.onclick = forgetDevice;
+$("connectBtn").after(forget);
+
+function setTab(batch) {
+  $("tabSingle").setAttribute("aria-selected", !batch); $("tabBatch").setAttribute("aria-selected", batch);
+  $("single").hidden = batch; $("batch").hidden = !batch;
+  if (!batch) renderPreview();
+}
+$("tabSingle").onclick = () => setTab(false);
+$("tabBatch").onclick = () => setTab(true);
+$("text").addEventListener("input", renderPreview);
+$("list").addEventListener("input", updateButtons);
+$("connectBtn").onclick = connect;
+$("printBtn").onclick = printSingle;
+$("printAllBtn").onclick = printAll;
+$("stopBtn").onclick = () => { stopRequested = true; $("stopBtn").disabled = true; };
+$("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("printBtn").disabled) printSingle(); });
+window.addEventListener("resize", () => { renderFonts(); renderPreview(); });
+
+if (!("serial" in navigator)) {
+  $("connectBtn").disabled = true;
+  showBanner(window.isSecureContext
+    ? "This browser can't talk to USB devices. Open this page in <b>Chrome</b> or <b>Edge</b> on a computer. The preview below still works."
+    : "USB access needs a secure page. Open this page from its https:// address.");
+} else {
+  navigator.serial.addEventListener("disconnect", (e) => { if (e.target === port) { log("! label maker unplugged"); disconnected(); } else refreshConnectLabel(); });
+  navigator.serial.addEventListener("connect", refreshConnectLabel);
+  refreshConnectLabel();
+}
+
+document.fonts?.ready.then(() => { renderFonts(); renderPreview(); });
+renderFonts();
+renderPreview();
+</script>
+</body>
+</html>

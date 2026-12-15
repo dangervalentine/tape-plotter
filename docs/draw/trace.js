@@ -46,12 +46,23 @@ function loadOpenCV() {
   return opencv;
 }
 
+// OpenCV, loading it the first time, as { cv }: never cv on its own from an async function,
+// which would wait on cv's then() forever (see loadOpenCV). status(s) hears the download and
+// start-up while it loads. Shared with subject.js.
+export async function getOpenCV(status) {
+  if (status) listeners.add(status);
+  try { return await loadOpenCV(); }
+  finally { if (status) listeners.delete(status); }
+}
+
 // picture: anything drawImage accepts (an ImageBitmap here). detail 0..100, cleanup in pixels.
 // Returns { w, h, strokes } with strokes in the scaled picture's pixels.
 // status(s) hears { stage: "download", loaded, total }, { stage: "start" } and { stage: "trace" }.
 // Line art skips edge detection (and so never needs OpenCV): its ink is traced directly, see
 // lineart.js. The result says which way it went: { w, h, strokes, lineArt }.
-export async function imageToStrokes(picture, { detail, cleanup, status }) {
+// photo: true skips the line-art check. A photo's subject cut out on white (subject.js) is
+// mostly white paper, so it would pass for line art and be traced as one dark blob.
+export async function imageToStrokes(picture, { detail, cleanup, status, photo = false }) {
   const k = Math.min(1, MAX_SIDE / Math.max(picture.width, picture.height));
   const w = Math.max(1, Math.round(picture.width * k)), h = Math.max(1, Math.round(picture.height * k));
   const canvas = document.createElement("canvas");
@@ -61,16 +72,13 @@ export async function imageToStrokes(picture, { detail, cleanup, status }) {
   g.drawImage(picture, 0, 0, w, h);
 
   const grey = toGray(g.getImageData(0, 0, w, h).data, w * h);
-  const { lineArt, threshold } = classify(grey);
+  const { lineArt, threshold } = photo ? { lineArt: false } : classify(grey);
   if (lineArt) {
     status?.({ stage: "trace" });
     return { w, h, lineArt, strokes: maskToStrokes({ w, h, data: inkMask(grey, threshold) }, { minLength: cleanup, epsilon: 1 }) };
   }
 
-  let cv;
-  if (status) listeners.add(status);
-  try { ({ cv } = await loadOpenCV()); }
-  finally { if (status) listeners.delete(status); }
+  const { cv } = await getOpenCV(status);
   status?.({ stage: "trace" });
 
   const src = cv.imread(canvas), gray = new cv.Mat(), even = new cv.Mat(), edges = new cv.Mat();

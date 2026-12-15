@@ -1,11 +1,13 @@
 // Strokes -> rows of tape -> motor commands. Pure functions, no browser APIs, so Node can test them.
 // Drawing coordinates are inches with y pointing down; motor steps have y = 0 at the bottom
-// of the tape and Y_DRAW at the top. A stroke is an array of [x, y] points.
+// of the tape and Y_DRAW at the top. A stroke is an array of [x, y] points; a shading dot
+// (stipple.js) travels as a stroke of one point and is pressed with P instead of drawn.
 
-// Pen height for drawings: 0 is the carriage's bottom stop, Y_DRAW just under the tape's top
-// edge (found with a tick test on the real machine). Must match Y_DRAW_MAX in Label_fonts.ino.
-// Text labels still use the shorter range their fonts were made for (3220).
-export const Y_DRAW = 3790;
+// Pen height for drawings, in Y motor steps: 0 is the tape's bottom edge and Y_DRAW its top
+// edge (found with tick tests on the real machine; the firmware adds the lift from its bottom
+// stop). Must match Y_DRAW_SPAN in Label_fonts.ino. Text labels use the shorter range their
+// fonts were made for (3220), centred on the tape.
+export const Y_DRAW = 4000;
 export const MAX_WIDTH_IN = 7;         // a row must fit inside one turn of the smallest roll
 export const ROW_MARGIN_IN = 0.25;     // blank tape between each alignment mark and the drawing
 export const X_SPS = 2048 * 10 / 60;   // motor steps per second (stepper speeds in the sketch)
@@ -13,7 +15,11 @@ export const Y_SPS = 2048 * 12 / 60;
 export const PEN_SECONDS = 0.05;       // plot() waits 50 ms for the servo
 export const COMMAND_SECONDS = 0.03;   // one USB round trip
 export const RESUME_SECONDS = 6;       // re-homing Y after a row
+export const DOT_MS = 80;              // how long P holds the pen down for a dot, by default
 export const MAX_OVERLAP = 0.3;
+// Rows overlap by default by about the band at the tape's bottom edge that the pen can't reach
+// (in Y steps, like Y_DRAW): the next strip repeats it at its top, and goes on top to cover it.
+export const DEFAULT_OVERLAP_STEPS = 150;
 
 // Seconds for one straight move. line() interleaves the two motors and Stepper::step only
 // waits on each motor's own step timer, so the slower axis sets the time, not the sum.
@@ -82,6 +88,43 @@ export function orderStrokes(strokes, start, cost = squaredDistance) {
   return out;
 }
 
+// Shading dots (already in motor steps) in a quick pen order: sweep along lines of dots one
+// way, then back along the next, like mowing a lawn. Dots sit on a grid, so whole lines share
+// one X or one Y. Both ways are tried (lines along the tape or across it) and the one with
+// less motor time wins, from wherever the pen is. Like buildJob's travel cost, a hair per step
+// breaks ties when one motor's move is the longer one.
+const dotCost = (a, b) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  return moveSeconds(dx, dy) + 1e-6 * (Math.abs(dx) + Math.abs(dy));
+};
+export function orderDots(dots, start, cost = dotCost) {
+  if (!dots.length) return [];
+  const sweep = (along) => {
+    const across = 1 - along, lines = new Map();
+    for (const d of dots) {
+      const key = d[across];
+      if (!lines.has(key)) lines.set(key, []);
+      lines.get(key).push(d);
+    }
+    const keys = [...lines.keys()].sort((a, b) => a - b);
+    // Start from whichever end of the lines is nearer the pen.
+    if (Math.abs(keys.at(-1) - start[across]) < Math.abs(keys[0] - start[across])) keys.reverse();
+    const out = [];
+    let at = start;
+    for (const k of keys) {
+      const line = lines.get(k).sort((a, b) => a[along] - b[along]);
+      // Go along it from the end nearer the pen.
+      if (cost(at, line.at(-1)) < cost(at, line[0])) line.reverse();
+      out.push(...line);
+      at = line.at(-1);
+    }
+    return out;
+  };
+  const total = (order) => order.reduce((t, d, i) => t + cost(i ? order[i - 1] : start, d), 0);
+  const byRows = sweep(0), byColumns = sweep(1);
+  return total(byColumns) < total(byRows) ? byColumns : byRows;
+}
+
 // One stroke in a row whose band starts at `top` -> motor steps, with repeated points merged.
 export function toSteps(stroke, top, s) {
   const ySteps = Y_DRAW / s.rowHeightIn, out = [];
@@ -98,11 +141,13 @@ export function toSteps(stroke, top, s) {
 // tailStart the index of the closing commands (the move to the strip's end onwards).
 // Alignment marks at both ends are for lining strips up, so a one-row drawing has none. It
 // still runs out to the strip's end, so the whole strip is clear of the pen to tear off.
-export function rowCommands(stepStrokes, rowEndX, i, n) {
+// A one-point stroke is a dot: P presses the pen there for dotMs.
+export function rowCommands(stepStrokes, rowEndX, i, n, dotMs = DOT_MS) {
   const marks = n > 1;
   const commands = marks ? ["M 0 0", "MARK"] : ["M 0 0"], strokeStarts = [];
   for (const p of stepStrokes) {
     strokeStarts.push(commands.length);
+    if (p.length === 1) { commands.push(`P ${p[0][0]} ${p[0][1]} ${dotMs}`); continue; }
     commands.push(`M ${p[0][0]} ${p[0][1]}`);
     for (let k = 1; k < p.length; k++) commands.push(`D ${p[k][0]} ${p[k][1]}`);
   }
@@ -123,8 +168,9 @@ export function estimateSeconds(commands) {
   };
   for (const c of commands) {
     t += COMMAND_SECONDS;
-    const [op, a, b] = c.split(" ");
+    const [op, a, b, ms] = c.split(" ");
     if (op === "M" || op === "D") go(+a, +b, op === "D");
+    else if (op === "P") { go(+a, +b, false); t += 2 * PEN_SECONDS + (+ms || 0) / 1000; }
     else if (op === "MARK") { go(x, 0, false); go(x, Y_DRAW, true); go(x, Y_DRAW, false); }
     else if (op === "ROWEND") { go(x, 0, false); t += RESUME_SECONDS; }
     else if (op === "DRAWEND") go(x, 0, false);
@@ -190,14 +236,17 @@ export function fitToRows(n, imgW, imgH, settings) {
 }
 
 // Everything the page needs to preview and print a picture's strokes (in picture pixels).
-// settings = { longSideIn, rotate: "auto" | "off" | "90", overlap (0..MAX_OVERLAP), rowHeightIn, xStepsPerInch, vAlign }.
+// settings = { longSideIn, rotate: "auto" | "off" | "90", overlap (0..MAX_OVERLAP), rowHeightIn, xStepsPerInch, vAlign,
+// dotMs, penIn }. dots are shading dots (stipple.js) in picture pixels, pressed after each
+// row's lines; a dot in the band the next strip covers is left to that strip. penIn (the pen
+// tip's width) is only passed on, for the preview.
 // longSideIn is the drawing's longest side in inches, whichever way it lies; it is clamped to
 // 0.1..MAX_WIDTH_IN, so the side along the tape never exceeds MAX_WIDTH_IN. overlap is clamped too.
 // The rows usually cover a little more than the drawing: vAlign (-1..1, default 0) places it in
 // them, -1 against the top of the first row, 0 centred, 1 against the bottom of the last.
 // The job's widthIn is the side along the tape (after any rotation) and heightIn the side across
 // rows; offsetIn is how far below the top of the first row the drawing starts.
-export function buildJob(strokes, imgW, imgH, settings) {
+export function buildJob(strokes, imgW, imgH, settings, dots = []) {
   if (!(imgW > 0 && imgH > 0)) throw new Error("the picture has no size");
   const s = clampSettings(settings);
   const { k, side, rotated, rowsRotated, rowsUnrotated, rows: n } = orient(imgW, imgH, s);
@@ -206,6 +255,8 @@ export function buildJob(strokes, imgW, imgH, settings) {
   const slack = Math.max(0, rowsSpan(n, s.rowHeightIn, s.overlap) - heightIn);
   const offsetIn = slack * (1 + s.vAlign) / 2;
   const inches = turned.map((p) => p.map(([x, y]) => [x * k, y * k + offsetIn]));
+  const dotsIn = (rotated ? dots.map(([x, y]) => [imgH - y, x]) : dots).map(([x, y]) => [x * k, y * k + offsetIn]);
+  const overlapIn = n > 1 ? s.rowHeightIn * s.overlap : 0;
   const pitch = s.rowHeightIn * (1 - s.overlap);
   const rowEndX = Math.round((widthIn + 2 * ROW_MARGIN_IN) * s.xStepsPerInch);
   const ySteps = Y_DRAW / s.rowHeightIn;
@@ -227,13 +278,25 @@ export function buildJob(strokes, imgW, imgH, settings) {
       const q = toSteps(p, top, s);
       if (q.length >= 2) { kept.push(p); stepStrokes.push(q); }
     }
-    const { commands, strokeStarts, tailStart } = rowCommands(stepStrokes, rowEndX, i, n);
+    // Dots in this row's band, less the bottom band the next strip draws (and covers).
+    const bottom = top + s.rowHeightIn - (i < n - 1 ? overlapIn : 0);
+    const keys = new Set(), inchesOf = new Map();   // each motor step is pressed once
+    for (const d of dotsIn) {
+      if (d[1] < top || (i < n - 1 ? d[1] >= bottom : d[1] > bottom)) continue;
+      const [q] = toSteps([d], top, s), key = q.join(" ");
+      if (!keys.has(key)) { keys.add(key); inchesOf.set(q, d); }
+    }
+    const penAt = stepStrokes.at(-1)?.at(-1) ?? toSteps([start], top, s)[0];
+    for (const q of orderDots([...inchesOf.keys()], penAt)) { kept.push([inchesOf.get(q)]); stepStrokes.push([q]); }
+    const { commands, strokeStarts, tailStart } = rowCommands(stepStrokes, rowEndX, i, n, s.dotMs ?? DOT_MS);
     rows.push({ top, strokes: kept, stepStrokes, commands, strokeStarts, tailStart, seconds: estimateSeconds(commands) });
   }
   return {
     rotated, rowsRotated, rowsUnrotated,
     widthIn, heightIn, offsetIn, rowHeightIn: s.rowHeightIn, marginIn: ROW_MARGIN_IN, rowEndX, rows,
+    overlapIn, penIn: s.penIn,
     totalSeconds: rows.reduce((a, r) => a + r.seconds, 0),
-    strokeCount: rows.reduce((a, r) => a + r.strokes.length, 0),
+    strokeCount: rows.reduce((a, r) => a + r.strokes.filter((p) => p.length > 1).length, 0),
+    dotCount: rows.reduce((a, r) => a + r.strokes.filter((p) => p.length === 1).length, 0),
   };
 }

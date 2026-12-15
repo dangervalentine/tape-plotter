@@ -28,6 +28,7 @@ To go back to the stock firmware at any time, upload the Label Maker from the [H
 ### Drawings
 
 - **Picture to line art in the browser:** drop in a picture and the page traces its outlines. *Sharp edges* uses OpenCV.js (Canny edge detection); *Sketch* runs a small neural network ([informative-drawings](https://github.com/carolineec/informative-drawings), ONNX Runtime) for a hand-drawn look. Nothing is uploaded. Each tool downloads once, the first time it's used (about 10 MB for Sharp edges, 32 MB for Sketch), with progress on the page. Drawing mode opens with a sample line drawing so there's something to preview straight away.
+- **Shading with dots:** a Shading slider adds the picture's tones as pen dots on an even grid (error diffusion), more where it is darker. Pen dots on tape show only a few clearly different shades, so the picture's tones are grouped into 2 to 5 bands taken from its own range (near-white stays bare, large near-black areas are solid, and thin black outlines are left to the pen lines), and each band prints as its own even density. Fills only a little apart in the picture still come out clearly different on tape. Set the Pen tip width so the dots are spaced for your pen (a fine liner and a Sharpie need very different spacing); the preview draws lines and dots at that width. Dots are slow (a few per second), so the time estimate updates as you move the sliders. The press time is under Calibration.
 - **Sized in inches, split into strips:** pick the size (up to 7" along the tape, 4" by default). Anything taller than one strip is cut into rows, and tall pictures can be turned sideways to use fewer strips. A position slider and *Fit to 1/2/3 rows* buttons balance the drawing across strips, with optional overlap.
 - **Strip by strip:** the X motor turns the spool, so the tape stays on the roll. After each row the plotter waits while you tear the strip off, then carries on when you press the joystick button or **Continue**. Every strip is the same length and has an alignment mark at each end for laying them back together.
 - **Preview first:** see the strips and the assembled drawing, with the stroke count and an estimated time, before anything moves. Progress shows on the page and the LCD while it draws.
@@ -64,19 +65,20 @@ The page speaks a small line protocol at 9600 baud. You can type these into any 
 | `FONT <n>` | `OK FONT <n>` (0-based) |
 | `PRINT <text>` | `BUSY`, then `DONE` when the pen is finished (1 to 40 characters) |
 
-Drawings stream one move at a time. Steps run from 0 at the bottom of the tape to 3790 just under its top edge.
+Drawings stream one move at a time. Heights are motor steps from 0 at the tape's bottom edge to 4000 at its top edge; the firmware adds the gap between the carriage's bottom stop and the tape (`Y_TAPE_BOTTOM`).
 
 | Send | Reply |
 |---|---|
 | `M <x> <y>` | `OK` after moving there with the pen up |
 | `D <x> <y>` | `OK` after drawing a line to there |
+| `P <x> <y> [ms]` | `OK` after moving there with the pen up and pressing a dot for `ms` (default 80, up to 1000) |
 | `MARK` | `OK` after an alignment mark across the tape at the current X |
 | `ROWEND <n> <total>` | `WAIT` while the strip is torn off, then `RESUMED` after the button or `CONTINUE` |
 | `CONTINUE` | ends the wait; `IGNORED` if nothing is waiting |
 | `DRAWEND` | `OK` once the pen is up and the motors are off |
 | `STOP` | `STOPPED`: pen up, drawing abandoned |
 
-Anything else gets `ERR <reason>`. Opening the port restarts the board; it homes the pen and sends `READY` after about 10 seconds.
+Anything else gets `ERR <reason>`. Opening the port restarts the board; it homes the pen and sends `READY` after about 15 seconds.
 
 ## Changing the fonts
 

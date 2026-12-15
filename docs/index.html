@@ -1458,6 +1458,31 @@
             <label class="ctl"
               >Clean up <input type="range" id="cleanup" min="0" max="60"
             /></label>
+            <label class="ctl"
+              title="Adds the picture's shading as pen dots: more dots where it is darker. Dots take a while to print."
+              >Shading <span id="shadingVal"></span
+              ><input type="range" id="shading" min="0" max="100" step="5"
+            /></label>
+            <div class="ctl">
+              <span id="tonesHead">Shading tones</span>
+              <div
+                class="seg"
+                role="radiogroup"
+                aria-labelledby="tonesHead"
+                id="tonesSeg"
+                title="How many clearly different dot densities the shading uses, from bare tape to solid. Each is taken from the picture's own range of tones. Fewer stand out more in one ink colour."
+              >
+                <button role="radio" data-value="2">2</button
+                ><button role="radio" data-value="3">3</button
+                ><button role="radio" data-value="4">4</button
+                ><button role="radio" data-value="5">5</button>
+              </div>
+            </div>
+            <label class="ctl"
+              title="The width of your pen's tip: about 0.3 mm for a fine liner, 0.5 mm for a ballpoint, 1 mm for a Sharpie Fine. It spaces the shading dots and sets the preview's line width."
+              >Pen tip <span id="penMmVal"></span
+              ><input type="range" id="penMm" min="0.2" max="2" step="0.1"
+            /></label>
             <div class="ctl">
               <span id="sizeHead">Size in inches (up to 7)</span>
               <div class="size-pair" role="group" aria-labelledby="sizeHead">
@@ -1507,7 +1532,7 @@
             </div>
             <label class="ctl"
               >Row overlap <span id="overlapVal"></span
-              ><input type="range" id="overlap" min="0" max="30"
+              ><input type="range" id="overlap" min="0" max="1200" step="10"
             /></label>
             <div class="ctl">
               <div class="ctl-head">
@@ -1543,7 +1568,7 @@
           <button role="radio" data-value="strips">Strips</button
           ><button role="radio" data-value="assembled">Assembled</button>
         </div>
-        <p class="hint" id="stackHint" hidden>To put it together, lay each strip over the blank bottom edge of the strip above it, so the drawings meet, and line up the marks at the ends.</p>
+        <p class="hint" id="stackHint" hidden>To put it together, lay each strip on top of the one above it, covering its shaded bottom band (the next strip draws that band again), so the lines meet. Line up the marks at the ends.</p>
         <div class="draw-wrap" id="drawWrap">
           <!-- Shown while a picture is being traced: see showLoader in draw/drawing.js. -->
           <div class="loader" id="loader" hidden>
@@ -1635,6 +1660,13 @@
             <label class="ctl"
               >Roll diameter (inches)
               <input type="number" id="calD" min="3.1" step="0.1"
+            /></label>
+          </div>
+          <div class="controls">
+            <label class="ctl"
+              title="How long the pen stays down for each shading dot. Longer makes darker dots with a dry or felt-tip pen; shorter prints faster."
+              >Dot press (ms)
+              <input type="number" id="dotMs" min="20" max="500" step="10"
             /></label>
           </div>
           <button id="calSaveBtn">Save</button>
@@ -1755,7 +1787,7 @@
             that.
           </li>
           <li>
-            Wait about 10 seconds while the pen homes itself, until the status
+            Wait about 15 seconds while the pen homes itself, until the status
             reads <b>Ready</b>.
           </li>
           <li>

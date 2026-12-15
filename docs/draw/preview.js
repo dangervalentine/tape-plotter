@@ -26,30 +26,48 @@ function setup(canvas, cssH) {
   return g;
 }
 
+// Strokes as lines lineWidth wide; one-point strokes (shading dots) as filled circles of the
+// same width, in the stroke colour.
 function path(g, strokes, map) {
+  const r = g.lineWidth / 2;
   g.beginPath();
   for (const s of strokes) {
+    if (s.length === 1) continue;
     s.forEach((p, i) => {
       const [X, Y] = map(p);
       if (i) g.lineTo(X, Y); else g.moveTo(X, Y);
     });
   }
   g.stroke();
+  g.beginPath();
+  for (const s of strokes) {
+    if (s.length !== 1) continue;
+    const [X, Y] = map(s[0]);
+    g.moveTo(X + r, Y);
+    g.arc(X, Y, r, 0, 2 * Math.PI);
+  }
+  g.fillStyle = g.strokeStyle;
+  g.fill();
 }
 
-// Row i's strokes in pen ink. While printing, progress = { row, strokesDone }: finished strokes
-// glow, the one being drawn is highlighted, and the rest are dimmed. With no progress, all glow.
-function inkRow(g, row, i, progress, map) {
+// The pen's line on screen: the tip's real width at s pixels per inch, but never so thin it
+// vanishes. Without a tip size (an older job), the fixed width the preview always had.
+const penPx = (job, s) => (job.penIn ? Math.max(0.8, job.penIn * s) : 1.4);
+
+// Row i's strokes in pen ink, w pixels wide. While printing, progress = { row, strokesDone }:
+// finished strokes glow, the one being drawn is highlighted, and the rest are dimmed. With no
+// progress, all glow.
+function inkRow(g, row, i, progress, map, w) {
   const done = !progress || progress.row > i ? row.strokes.length : progress.row < i ? 0 : progress.strokesDone;
-  g.lineWidth = 1.4; g.strokeStyle = css("--pen");
+  g.lineWidth = w; g.strokeStyle = css("--pen");
   g.shadowColor = css("--pen-glow"); g.shadowBlur = 6;
   path(g, row.strokes.slice(0, done), map);
   g.shadowBlur = 0;
   const drawing = !!progress && progress.row === i && done < row.strokes.length;
   if (drawing) {
-    g.strokeStyle = css("--warn"); g.lineWidth = 2.2;
+    g.strokeStyle = css("--warn"); g.lineWidth = w + 0.8;
     path(g, [row.strokes[done]], map);
-    g.strokeStyle = css("--pen"); g.lineWidth = 1.4;
+    g.strokeStyle = css("--pen"); g.lineWidth = w;
   }
   g.globalAlpha = 0.35;
   path(g, row.strokes.slice(drawing ? done + 1 : done), map);
@@ -77,6 +95,15 @@ export function drawStrips(canvas, job, progress, fmtTime) {
     g.fillRect(pad, ty, len, rowH);
     g.strokeStyle = css("--tape-edge"); g.lineWidth = 1;
     g.strokeRect(pad + 0.5, ty + 0.5, len - 1, rowH - 1);
+    // The band the next strip repeats at its top and covers when the strips are stacked.
+    const coverH = i < job.rows.length - 1 ? (job.overlapIn || 0) * s : 0;
+    if (coverH > 0) {
+      g.fillStyle = css("--warn"); g.globalAlpha = 0.12;
+      g.fillRect(pad + 1, ty + rowH - coverH, len - 2, coverH - 1);
+      g.globalAlpha = 0.7; g.strokeStyle = css("--warn"); g.lineWidth = 1; g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(pad + 1, ty + rowH - coverH + 0.5); g.lineTo(pad + len - 1, ty + rowH - coverH + 0.5); g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+    }
     if (job.rows.length > 1) {                                           // alignment marks
       g.strokeStyle = css("--accent-alt"); g.lineWidth = 1.5;
       g.beginPath();
@@ -84,7 +111,7 @@ export function drawStrips(canvas, job, progress, fmtTime) {
       g.moveTo(pad + len - 1, ty); g.lineTo(pad + len - 1, ty + rowH);
       g.stroke();
     }
-    inkRow(g, row, i, progress, ([x, y]) => [pad + (x + job.marginIn) * s, ty + (y - row.top) * s]);
+    inkRow(g, row, i, progress, ([x, y]) => [pad + (x + job.marginIn) * s, ty + (y - row.top) * s], penPx(job, s));
   });
 }
 
@@ -110,5 +137,5 @@ export function drawAssembled(canvas, job, progress) {
     g.globalAlpha = 0.7; g.fillStyle = css("--tape"); g.fill();
     g.globalAlpha = 1; g.strokeStyle = css("--tape-edge"); g.lineWidth = 1; g.stroke();
   }
-  job.rows.forEach((row, i) => inkRow(g, row, i, progress, map));
+  job.rows.forEach((row, i) => inkRow(g, row, i, progress, map, penPx(job, s)));
 }

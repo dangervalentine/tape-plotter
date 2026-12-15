@@ -45,12 +45,18 @@ ezButton button1(14);  // joystick button
 const long Y_TRAVEL = 3220;                       // Y motor steps from bottom to top of the writing area
 const float X_UNIT = (Y_TRAVEL / 3.5) / FONT_YTOP; // X steps per font unit  (Y screw moves ~3.5x less per step)
 const float Y_UNIT = (float)Y_TRAVEL / FONT_YTOP;  // Y steps per font unit
-// Drawings use more of the tape than letters do: from the carriage's bottom stop up to just
-// under the tape's top edge (tick test: 3820 ran over the edge; 3720 and 3760 left a thin gap
-// when strips were stacked; 3780 was close, so 3790).
-// Must match Y_DRAW in docs/draw/layout.js.
-const long Y_DRAW_MAX = 3790;
+// Where the drawing area is, in Y steps from the carriage's bottom stop. With the platform
+// raised by a nut, the pen is on the tape even at the bottom stop (a tick test from 200 down to
+// 0 marked the tape every time), so drawings start there; the top was set to 4000.
+const long Y_TAPE_BOTTOM = 0;
+const long Y_TAPE_TOP = 4000;
+// Drawings use the whole tape. The page sends y from 0 (tape bottom) to Y_DRAW_SPAN (tape top);
+// this sketch adds Y_TAPE_BOTTOM. Must match Y_DRAW in docs/draw/layout.js.
+const long Y_DRAW_SPAN = Y_TAPE_TOP - Y_TAPE_BOTTOM;
+// Labels are Y_TRAVEL tall, centred on the tape.
+const long LABEL_LIFT = Y_TAPE_BOTTOM + (Y_DRAW_SPAN - Y_TRAVEL) / 2;
 const int LETTER_GAP = 2;                         // extra font units between letters
+const long DOT_MS = 80;                           // P's pen-down time when it isn't given
 
 // Joystick
 const int joystickXPin = A2;
@@ -284,9 +290,10 @@ void loop() {
 //   FONTS          -> FONTS Blackletter|Serif|Digital
 //   FONT <n>       -> OK FONT <n>          (0-based font number)
 //   PRINT <text>   -> BUSY ... DONE        (text up to 40 characters)
-// Drawing (positions are motor steps; y 0 = bottom stop, Y_DRAW_MAX = just under the tape's top):
+// Drawing (positions are motor steps; y 0 = the tape's bottom edge, Y_DRAW_SPAN = its top edge):
 //   M <x> <y>      -> OK                   pen up, move
 //   D <x> <y>      -> OK                   pen down, draw
+//   P <x> <y> [ms] -> OK                   pen up, move, press a dot for ms (default 80)
 //   MARK           -> OK                   full-height alignment line at the current x
 //   ROWEND <n> <t> -> WAIT ... RESUMED     row done: wait for the button or CONTINUE
 //   CONTINUE       -> (RESUMED)            same as pressing the button during a ROWEND wait
@@ -360,16 +367,47 @@ void handleCommand(char* cmd) {
       Serial.println(F("ERR usage: M|D x y"));
       return;
     }
-    if (y < 0) y = 0;
-    if (y > Y_DRAW_MAX) y = Y_DRAW_MAX;
+    // Below 0 (down to the carriage's bottom stop) is off the tape: for tick tests.
+    if (y < -Y_TAPE_BOTTOM) y = -Y_TAPE_BOTTOM;
+    if (y > Y_DRAW_SPAN) y = Y_DRAW_SPAN;
     startDrawMode();
-    line(x, y, cmd[0] == 'D');
+    line(x, Y_TAPE_BOTTOM + y, cmd[0] == 'D');
+    Serial.println(F("OK"));
+
+  } else if (cmd[0] == 'P' && cmd[1] == ' ') {
+    // A shading dot: move there with the pen up, press it down for ms, lift it again.
+    char* end;
+    long x = strtol(cmd + 2, &end, 10);
+    if (end == cmd + 2 || *end != ' ') {
+      Serial.println(F("ERR usage: P x y [ms]"));
+      return;
+    }
+    char* yText = end + 1;
+    long y = strtol(yText, &end, 10);
+    bool ok = end != yText;
+    long ms = DOT_MS;
+    if (ok && *end == ' ') {              // the press time is optional
+      char* msText = end + 1;
+      ms = strtol(msText, &end, 10);
+      ok = end != msText;
+    }
+    if (!ok || *end || ms < 0 || ms > 1000) {
+      Serial.println(F("ERR usage: P x y [ms]"));
+      return;
+    }
+    if (y < 0) y = 0;
+    if (y > Y_DRAW_SPAN) y = Y_DRAW_SPAN;
+    startDrawMode();
+    line(x, Y_TAPE_BOTTOM + y, false);
+    plot(true);           // waits for the servo to come down
+    delay(ms);
+    plot(false);          // and to lift before the next move
     Serial.println(F("OK"));
 
   } else if (strcmp_P(cmd, PSTR("MARK")) == 0) {
     startDrawMode();
-    line(xpos, 0, false);
-    line(xpos, Y_DRAW_MAX, true);
+    line(xpos, Y_TAPE_BOTTOM, false);
+    line(xpos, Y_TAPE_TOP, true);
     plot(false);
     Serial.println(F("OK"));
 
@@ -532,7 +570,7 @@ void plotGlyph(int ci, long x0) {
     bool penUpMove = bx & 0x80;
     bx &= 0x7F;
     long tx = x0 + (long)(bx * X_UNIT);
-    long ty = (long)(by * Y_UNIT);
+    long ty = LABEL_LIFT + (long)(by * Y_UNIT);
     line(tx, ty, !penUpMove);
   }
 }
@@ -592,6 +630,8 @@ void releaseMotors() {
   plot(false);
 }
 
+// Drive down past the full tape height, so the carriage reaches its bottom stop from anywhere,
+// even if the power went off with the pen at the top of a drawing.
 void homeYAxis() {
-  yStepper.step(-3000);
+  yStepper.step(-(Y_TAPE_TOP + 200));
 }

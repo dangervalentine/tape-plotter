@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  rowCount, rotateQuarter, clipToBand, orderStrokes, toSteps, rowCommands, estimateSeconds, buildJob, moveSeconds, fitToRows,
-  Y_DRAW, ROW_MARGIN_IN, X_SPS, Y_SPS, PEN_SECONDS, COMMAND_SECONDS, MAX_WIDTH_IN, MAX_OVERLAP,
+  rowCount, rotateQuarter, clipToBand, orderStrokes, orderDots, toSteps, rowCommands, estimateSeconds, buildJob, moveSeconds, fitToRows,
+  Y_DRAW, DOT_MS, ROW_MARGIN_IN, X_SPS, Y_SPS, PEN_SECONDS, COMMAND_SECONDS, MAX_WIDTH_IN, MAX_OVERLAP,
 } from "../docs/draw/layout.js";
 
 test("rowCount", () => {
@@ -97,7 +97,7 @@ test("buildJob: a wide picture stays unrotated and is cut into rows", () => {
   assert.equal(job.heightIn, 0.5);
   assert.equal(job.rows.length, 2);
   assert.equal(job.rowEndX, 1500);
-  assert.deepEqual(job.rows[0].commands, ["M 0 0", "MARK", "M 250 1895", "D 1250 1895", "M 1500 0", "MARK", "ROWEND 1 2"]);
+  assert.deepEqual(job.rows[0].commands, ["M 0 0", "MARK", "M 250 2000", "D 1250 2000", "M 1500 0", "MARK", "ROWEND 1 2"]);
   assert.deepEqual(job.rows[1].commands, ["M 0 0", "MARK", "M 1500 0", "MARK", "DRAWEND"]);
   assert.equal(job.strokeCount, 1);
 });
@@ -114,6 +114,10 @@ test("buildJob: rotated strokes come out turned a quarter clockwise", () => {
 test("buildJob: overlap makes the rows step down by less than a row", () => {
   const job = buildJob([], 100, 50, { longSideIn: 1, rotate: "off", overlap: 0.2, rowHeightIn: 0.25, xStepsPerInch: 1000 });
   assert.deepEqual(job.rows.map((r) => r.top), [0, 0.2, 0.4]);   // 0.5" tall
+  assert.ok(close(job.overlapIn, 0.05));   // the band each strip repeats from the one above
+  const one = buildJob([], 100, 10, { longSideIn: 1, rotate: "off", overlap: 0.2, rowHeightIn: 0.25, xStepsPerInch: 1000 });
+  assert.equal(one.rows.length, 1);
+  assert.equal(one.overlapIn, 0);           // nothing to overlap
 });
 
 test("buildJob: the long side sets the size, whichever way the picture lies", () => {
@@ -185,8 +189,8 @@ test("buildJob vAlign -1 pins the drawing to the top, as before", () => {
   const old = buildJob([[[50, 0], [50, 60]], [[0, 30], [100, 45]]], 100, 60,
     { longSideIn: 1, rotate: "off", overlap: 0.1, rowHeightIn: 0.5, xStepsPerInch: 1000, vAlign: -1 });
   assert.deepEqual(old.rows.map((r) => r.commands), [
-    ["M 0 0", "MARK", "M 750 3790", "D 750 0", "M 1250 379", "D 250 1516", "M 1500 0", "MARK", "ROWEND 1 2"],
-    ["M 0 0", "MARK", "M 750 3790", "D 750 2653", "M 1500 0", "MARK", "DRAWEND"],
+    ["M 0 0", "MARK", "M 750 4000", "D 750 0", "M 1250 400", "D 250 1600", "M 1500 0", "MARK", "ROWEND 1 2"],
+    ["M 0 0", "MARK", "M 750 4000", "D 750 2800", "M 1500 0", "MARK", "DRAWEND"],
   ]);
 });
 
@@ -304,4 +308,73 @@ test("fitToRows agrees with buildJob's auto rotation across many shapes", () => 
       }
     }
   }
+});
+
+// ------------------------------------------------------------------ shading dots
+test("rowCommands presses a dot for a one-point stroke", () => {
+  const { commands, strokeStarts } = rowCommands([[[100, 200], [300, 400]], [[500, 600]]], 1000, 0, 1, 90);
+  assert.deepEqual(commands, ["M 0 0", "M 100 200", "D 300 400", "P 500 600 90", "M 1000 0", "DRAWEND"]);
+  assert.deepEqual(strokeStarts, [1, 3]);
+  assert.equal(rowCommands([[[5, 6]]], 1000, 0, 1).commands[1], `P 5 6 ${DOT_MS}`);
+});
+
+test("estimateSeconds counts a dot as a pen-up move, two pen changes and the press", () => {
+  assert.ok(close(estimateSeconds(["P 1000 0 80"]), 1000 / X_SPS + 2 * PEN_SECONDS + 0.08 + COMMAND_SECONDS));
+  // The pen is up again after a dot: a following move has no pen change.
+  assert.ok(close(estimateSeconds(["P 0 0 80", "M 0 0"]), 2 * PEN_SECONDS + 0.08 + 2 * COMMAND_SECONDS));
+});
+
+test("orderDots sweeps back and forth instead of jumping back to the start of each line", () => {
+  const grid = [];
+  for (const y of [0, 10, 20]) for (const x of [0, 10, 20]) grid.push([x, y]);
+  const order = orderDots(grid, [0, 0]);
+  assert.equal(order.length, 9);
+  // Every step moves to a neighbouring dot: no long jumps.
+  for (let i = 1; i < order.length; i++) {
+    const d = Math.abs(order[i][0] - order[i - 1][0]) + Math.abs(order[i][1] - order[i - 1][1]);
+    assert.equal(d, 10, `step ${i}: ${order[i - 1]} -> ${order[i]}`);
+  }
+});
+
+test("orderDots sweeps along the axis that takes less time", () => {
+  // Far apart in X, close in Y: sweeping columns (along Y) and stepping in X is quicker.
+  const dots = [[0, 0], [0, 10], [5000, 0], [5000, 10]];
+  const order = orderDots(dots, [0, 0]);
+  assert.deepEqual(order, [[0, 0], [0, 10], [5000, 10], [5000, 0]]);
+});
+
+const dotSettings = { longSideIn: 1, rotate: "off", overlap: 0, rowHeightIn: 0.25, xStepsPerInch: 1000, dotMs: 70 };
+
+test("buildJob: dots go to the row they fall in, after its lines, as presses", () => {
+  // 100 x 50 px, 1" wide, two 0.25" rows. One dot in each row.
+  const job = buildJob([[[0, 12.5], [100, 12.5]]], 100, 50, dotSettings, [[50, 12.5], [50, 37.5]]);
+  assert.deepEqual(job.rows[0].commands, ["M 0 0", "MARK", "M 250 2000", "D 1250 2000", "P 750 2000 70", "M 1500 0", "MARK", "ROWEND 1 2"]);
+  assert.deepEqual(job.rows[1].commands, ["M 0 0", "MARK", "P 750 2000 70", "M 1500 0", "MARK", "DRAWEND"]);
+  assert.equal(job.strokeCount, 1);
+  assert.equal(job.dotCount, 2);
+  assert.ok(near(job.rows[0].strokes.slice(1), [[[0.5, 0.125]]]));   // the preview's dot, in inches
+});
+
+test("buildJob: dots are turned with the picture", () => {
+  // 50 x 200 px turned: the picture's top-left corner lands at the top-right of the strip.
+  const job = buildJob([], 50, 200, { ...dotSettings, longSideIn: 2, rotate: "90", rowHeightIn: 0.5 }, [[0, 0]]);
+  assert.deepEqual(job.rows[0].stepStrokes, [[[2250, Y_DRAW]]]);
+});
+
+test("buildJob: a dot in the band the next strip covers is left to that strip", () => {
+  // Rows 0.25" tall stepping by 0.2": row 1 covers row 0's bottom 0.05". A dot at 0.22" is in both.
+  const s = { ...dotSettings, overlap: 0.2, vAlign: -1 };
+  const job = buildJob([], 100, 50, s, [[50, 22]]);
+  assert.equal(job.rows[0].commands.filter((c) => c.startsWith("P")).length, 0);
+  assert.equal(job.rows[1].commands.filter((c) => c.startsWith("P")).length, 1);
+  assert.equal(job.dotCount, 1);
+});
+
+test("buildJob: dots that land on the same motor step are pressed once", () => {
+  const job = buildJob([], 100, 50, dotSettings, [[50, 12.5], [50.0001, 12.5]]);
+  assert.equal(job.dotCount, 1);
+});
+
+test("buildJob passes the pen tip through for the preview", () => {
+  assert.equal(buildJob([], 100, 50, { ...dotSettings, penIn: 0.02 }).penIn, 0.02);
 });

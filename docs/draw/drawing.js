@@ -2,7 +2,8 @@
 // index.html owns the USB connection and exposes it as window.labelMaker.
 import { imageToStrokes } from "./trace.js";
 import { imageToSketchStrokes } from "./sketch.js";
-import { buildJob, fitToRows, MAX_WIDTH_IN, MIN_LONG_SIDE_IN } from "./layout.js";
+import { buildJob, fitToRows, MAX_WIDTH_IN, MIN_LONG_SIDE_IN, MAX_OVERLAP, DEFAULT_OVERLAP_STEPS, Y_DRAW, DOT_MS } from "./layout.js";
+import { imageDots, pictureTone } from "./stipple.js";
 import { drawStrips, drawAssembled } from "./preview.js";
 import { runJob, stopBoard } from "./plot.js";
 import { fmtMB } from "./loading.js";
@@ -16,14 +17,19 @@ const SETTINGS_KEY = "lm-drawing";
 // longSideIn is the drawing's longest side: by default it fits in a 4" box. Small cartoons and
 // logos rarely need more, and a smaller drawing is fewer, shorter strips.
 // vAlign places the drawing up or down in its rows: -1 top, 0 centred, 1 bottom.
+// shading (0..100, 0 off) adds the picture's tones as pen dots, in `tones` clearly different
+// densities taken from the picture's own range (stipple.js toneBands); penMm is the pen tip's width,
+// which spaces the dots and sets the preview's line width; dotMs is how long each dot is pressed.
 const DEFAULTS = {
-  style: "sharp", detail: 50, cleanup: 12, longSideIn: 4, rotate: "auto", overlap: 0, vAlign: 0, diameterIn: 3.2, view: "strips",
+  style: "sharp", detail: 50, cleanup: 12, longSideIn: 4, rotate: "auto", overlapSteps: DEFAULT_OVERLAP_STEPS, vAlign: 0, diameterIn: 3.2, view: "strips",
+  shading: 0, tones: "4", penMm: 0.5, dotMs: DOT_MS,
 };
 // What a saved setting may be: a list of choices, or a number range. Anything else (an old
 // version's value, a hand-edited one) falls back to the default.
 const ALLOWED = {
-  style: ["sharp", "sketch"], rotate: ["auto", "off", "90"], view: ["strips", "assembled"],
-  detail: [0, 100], cleanup: [0, 60], longSideIn: [MIN_LONG_SIDE_IN, MAX_WIDTH_IN], overlap: [0, 30], vAlign: [-1, 1], diameterIn: [3.1, 12],
+  style: ["sharp", "sketch"], tones: ["2", "3", "4", "5"], rotate: ["auto", "off", "90"], view: ["strips", "assembled"],
+  detail: [0, 100], cleanup: [0, 60], longSideIn: [MIN_LONG_SIDE_IN, MAX_WIDTH_IN], overlapSteps: [0, Math.round(MAX_OVERLAP * Y_DRAW)], vAlign: [-1, 1], diameterIn: [3.1, 12],
+  shading: [0, 100], penMm: [0.2, 2], dotMs: [20, 500],
 };
 const LONG_ROW_SECONDS = 30 * 60;
 const SHRINK_HINT_MAX = 0.15;   // offer "shrink to fit one row fewer" up to this much smaller
@@ -34,6 +40,7 @@ let cal = loadCalibration();
 let picture = null;   // ImageBitmap
 let retired = [];     // replaced ImageBitmaps, closed once no trace is using them
 let traced = null;    // { w, h, strokes } in picture pixels
+let tone = null;      // { w, h, gray } of the picture, for shading (stipple.js)
 let job = null;       // from buildJob
 let printing = false, stopRequested = false, progress = null;
 let printingJob = null;   // the job being printed: job itself may change (a trace finishing late)
@@ -80,6 +87,7 @@ async function loadPicture(file, { sample = false } = {}) {
   if (!sample) leaveSample();
   if (picture) retired.push(picture);
   picture = bitmap;
+  try { tone = pictureTone(bitmap); } catch (e) { tone = null; lm.log("! shading: " + e.message); }
   if (sample) fitSampleToRows();
   pictureName = file.name || "Pasted picture";
   // Forget the old drawing now: if the new picture fails to trace, nothing stale is printable.
@@ -304,17 +312,28 @@ function layoutSettings() {
   return {
     longSideIn: settings.longSideIn,
     rotate: settings.rotate,
-    overlap: settings.overlap / 100,
+    overlap: settings.overlapSteps / Y_DRAW,
     vAlign: settings.vAlign,
     rowHeightIn: cal.rowHeightIn,
     xStepsPerInch: effectiveXStepsPerInch(cal, settings.diameterIn),
+    dotMs: settings.dotMs,
+    penIn: settings.penMm / 25.4,
   };
+}
+
+// Shading dots for the current picture and size, in the traced picture's pixels (the trace
+// and the tone may be scaled a little differently).
+function shadingDots() {
+  if (!traced || !tone || !settings.shading) return [];
+  const kx = traced.w / tone.w, ky = traced.h / tone.h;
+  return imageDots(tone, { longSideIn: settings.longSideIn, penMm: settings.penMm, shading: settings.shading, tones: +settings.tones })
+    .map(([x, y]) => [x * kx, y * ky]);
 }
 
 function replan() {
   $("drawConfirm").hidden = true;   // the job is about to change: ask again
   try {
-    job = traced && buildJob(traced.strokes, traced.w, traced.h, layoutSettings());
+    job = traced && buildJob(traced.strokes, traced.w, traced.h, layoutSettings(), shadingDots());
   } catch (e) {
     job = null;
     lm.log("! " + e.message);
@@ -340,8 +359,10 @@ function render() {
     $("sizeLine").textContent = line;
     showShrinkHint(n);
     const slow = job.rows.some((r) => r.seconds > LONG_ROW_SECONDS);
-    $("drawEstimate").textContent = `${plural(job.strokeCount, "stroke")} · about ${lm.fmtTime(job.totalSeconds)}`
-      + (slow ? " · a row takes over 30 min: try less Detail or more Clean up" : "");
+    const dots = job.dotCount ? ` · ${plural(job.dotCount, "dot")}` : "";
+    const fix = job.dotCount ? "less Shading, a thicker pen, or less Detail" : "less Detail or more Clean up";
+    $("drawEstimate").textContent = `${plural(job.strokeCount, "stroke")}${dots} · about ${lm.fmtTime(job.totalSeconds)}`
+      + (slow ? ` · a row takes over 30 min: try ${fix}` : "");
     $("drawEstimate").className = "hint" + (slow ? " warn" : "");
     const sel = $("startRow"), keep = Math.min(+sel.value || 0, n - 1);
     sel.innerHTML = job.rows.map((_, i) => `<option value="${i}">${i + 1}</option>`).join("");
@@ -352,6 +373,7 @@ function render() {
     $("drawEstimate").textContent = "";
     $("startRow").innerHTML = "";
   }
+  showOverlap();   // its size in inches follows the calibration
   $("calStatus").textContent = cal.measured
     ? `Calibrated: rows are ${inch(cal.rowHeightIn)} tall, measured on a ${inch(cal.diameterIn)} roll.`
     : "Using an estimated scale, so sizes are approximate until you calibrate.";
@@ -437,10 +459,10 @@ function updateDrawButtons() {
 
 // While printing, nothing that changes the picture or the layout is live: the job on the
 // tape must stay the job on the screen. The Strips/Assembled toggle stays usable.
-const LAYOUT_CONTROLS = ["pictureFile", "detail", "cleanup", "overlap", "vAlign", "vAlignReset", "diameterIn", "startRow", "calH", "calW", "calUnit", "calD"];
+const LAYOUT_CONTROLS = ["pictureFile", "detail", "cleanup", "shading", "penMm", "dotMs", "overlap", "vAlign", "vAlignReset", "diameterIn", "startRow", "calH", "calW", "calUnit", "calD"];
 function lockControls(locked) {
   for (const id of LAYOUT_CONTROLS) $(id).disabled = locked;
-  for (const seg of ["styleSeg", "rotateSeg"]) $(seg).querySelectorAll("button").forEach((b) => { b.disabled = locked; });
+  for (const seg of ["styleSeg", "rotateSeg", "tonesSeg"]) $(seg).querySelectorAll("button").forEach((b) => { b.disabled = locked; });
   showSize();   // Width x Height: also disabled while there is no picture
   updateFitButtons();
   updateDrawButtons();
@@ -689,8 +711,25 @@ function bindSeg(id, key, after) {
 bindRange("detail", "detail", () => { if (settings.style !== "sketch") retrace(); });
 $("detail").addEventListener("change", () => { if (settings.style === "sketch") retrace(); });
 bindRange("cleanup", "cleanup", retrace);
-bindRange("overlap", "overlap", () => { $("overlapVal").textContent = settings.overlap + "%"; replanSoon(); });
-$("overlapVal").textContent = settings.overlap + "%";
+// Shading and the pen tip only change the dots, which are quick to remake: no re-trace.
+function showShading() {
+  $("shadingVal").textContent = settings.shading ? `${settings.shading}%` : "off";
+  $("penMmVal").textContent = `${settings.penMm} mm`;
+}
+bindRange("shading", "shading", () => { showShading(); replanSoon(); });
+bindSeg("tonesSeg", "tones", replanSoon);
+bindRange("penMm", "penMm", () => { showShading(); replanSoon(); });
+showShading();
+bindNumber("dotMs", "dotMs", ALLOWED.dotMs[0], ALLOWED.dotMs[1]);
+// Overlap is set in Y motor steps (a fixed distance on the tape, whatever the row height),
+// shown with its size in inches.
+function showOverlap() {
+  const steps = settings.overlapSteps;
+  $("overlapVal").textContent = steps ? `${steps} steps · ${inch(steps * cal.rowHeightIn / Y_DRAW)}` : "none";
+}
+$("overlap").max = String(ALLOWED.overlapSteps[1]);
+bindRange("overlap", "overlapSteps", () => { showOverlap(); replanSoon(); });
+showOverlap();
 bindSize();
 for (const rows of [1, 2, 3]) $("fit" + rows).onclick = () => { const f = fitFor(rows); if (f) applySize(f.longSideIn); };
 $("shrinkBtn").onclick = () => applySize(shrinkTo);

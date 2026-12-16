@@ -1,5 +1,6 @@
-// Downloads with progress, for the tracing tools' first load (OpenCV.js, the Sketch model and
-// its runtime). Works on the page and in a worker. The helpers at the top are pure and tested.
+// Downloads with progress, for the tracing tools' first load (OpenCV.js, the Sketch and Subject
+// only models, and their runtime). Works on the page and in a worker. The helpers at the top are
+// pure and tested.
 
 // What each tool downloads the first time, with sizes to fall back on when the server doesn't
 // say (a compressed response's Content-Length isn't the size of what arrives).
@@ -8,6 +9,14 @@ export const TOOL_FILES = {
   sketch: [
     { path: "../vendor/ort/ort-wasm-simd-threaded.wasm", bytes: 14848852 },
     { path: "../models/informative-drawings-contour.onnx", bytes: 17217765 },
+  ],
+  // Subject only (subject-worker.js): the runtime, then U2-Netp, SlimSAM's encoder and decoder,
+  // in the order the worker expects them.
+  subject: [
+    { path: "../vendor/ort/ort-wasm-simd-threaded.wasm", bytes: 14848852 },
+    { path: "../models/u2netp.onnx", bytes: 4574861 },
+    { path: "../models/slimsam-encoder.onnx", bytes: 8882165 },
+    { path: "../models/slimsam-decoder.onnx", bytes: 4903810 },
   ],
 };
 export const toolBytes = (tool) => TOOL_FILES[tool].reduce((a, f) => a + f.bytes, 0);

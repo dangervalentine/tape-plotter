@@ -8,7 +8,7 @@ import { drawStrips, drawAssembled } from "./preview.js";
 import { runJob, stopBoard } from "./plot.js";
 import { fmtMB } from "./loading.js";
 import { FULL, HANDLES, isFull, dragCrop, cropPixels } from "./crop.js";
-import { findSubject, cutOut, maskCanvas, MARK_COLOR } from "./subject.js";
+import { findSubject, cutOut, maskCanvas, preloadSubject, analyseSubject, guessSubject } from "./subject.js";
 import {
   loadCalibration, saveCalibration, calibrationFrom, effectiveXStepsPerInch, boxCommands, toInches, CAL_LIMITS, within,
 } from "./calibrate.js";
@@ -45,10 +45,10 @@ let cropped = null;   // ImageBitmap: source cropped
 let croppedAt = null; // the crop box cropped was cut with
 let picture = null;   // ImageBitmap: what is traced: cropped, or its subject cut out
 let retired = [];     // replaced ImageBitmaps, closed once nothing is using them
-// Subject only (subject.js). marks are painted strokes, { kind: "keep" | "remove", r, pts },
-// with points in fractions of source and r in source pixels, so they survive a new crop.
-// mask is the last subject found, for the thumbnail, with the crop box it was found in.
-let subject = { on: false, mode: "crop", marks: [], mask: null, maskAt: null };
+// Subject only (subject.js). points are the user's clicks, { kind: "keep" | "remove", u, v },
+// in fractions of source, so they survive a new crop. mask is the last subject found, for the
+// thumbnail, with the crop box it was found in.
+let subject = { on: false, mode: "crop", points: [], mask: null, maskAt: null };
 let traced = null;    // { w, h, strokes } in picture pixels
 let tone = null;      // { w, h, gray } of the picture, for shading (stipple.js)
 let job = null;       // from buildJob
@@ -100,12 +100,13 @@ async function loadPicture(file, { sample = false } = {}) {
   crop = { ...FULL };
   cropRun++;   // a crop of the old picture still being made is no longer wanted
   subjectRun++;
-  subject = { on: false, mode: "crop", marks: [], mask: null, maskAt: null };
+  subject = { on: false, mode: "crop", points: [], mask: null, maskAt: null };
   showSubject();
   pictureName = file.name || "Pasted picture";
   showDropMessage("");
   showPictureZone();
   await applyCrop();   // the whole picture, for now
+  prepareSubject();
   if (sample && picture && source === bitmap) { fitSampleToRows(); showSize(); replan(); }
 }
 
@@ -151,10 +152,28 @@ async function applyCrop() {
 }
 
 // ------------------------------------------------------------------ subject only
-// GrabCut runs on the cropped picture each time it, the marks or the toggle change. Marks are
-// painted on the thumbnail in Keep or Remove mode; the crop box steps aside meanwhile.
-const BRUSH_PX = 7;   // the brush's radius on screen
-let subjectRun = 0, subjectsRunning = 0;
+// The models run each time the cropped picture, the points or the toggle change. Points are
+// clicked on the thumbnail in Keep or Remove mode; the crop box steps aside meanwhile.
+// They download the first time Drawing mode shows, and each picture is looked at as soon as
+// it's added there, so Subject only is usually ready by the time it's ticked.
+let subjectRun = 0, subjectsRunning = 0, subjectPreloaded = false;
+const CLICK_SLOP_PX = 6;   // a click on the thumbnail may move less than this (CSS pixels)
+
+function prepareSubject() {
+  if ($("drawing").hidden) return;
+  if (!subjectPreloaded) {
+    subjectPreloaded = true;
+    preloadSubject().catch((e) => { subjectPreloaded = false; lm.log("! subject finder: " + (e.message || e)); });
+  }
+  // U2-Netp first: the worker runs requests in order, and SlimSAM's look takes several seconds.
+  // Both read their pictures at once, which can throw.
+  try {
+    if (cropped) guessSubject(cropped).catch(() => {});
+    if (source) analyseSubject(source).done.catch(() => {});
+  } catch (e) {
+    lm.log("! subject finder: " + (e.message || e));
+  }
+}
 
 async function updatePicture() {
   const base = cropped, at = croppedAt;
@@ -167,9 +186,11 @@ async function updatePicture() {
     return;
   }
   subjectsRunning++;
+  let finished = false;
   subjectStatus("Finding the subject…");
   try {
-    const found = await findSubject(base, marksDrawer(at), (st) => { if (run === subjectRun) subjectLoading(st); });
+    // Downloads go on after one of them fails: their progress mustn't cover the error.
+    const found = await findSubject(source, base, at, subject.points, (st) => { if (run === subjectRun && !finished) subjectLoading(st); });
     if (run !== subjectRun || base !== cropped) return;
     const cut = await cutOut(base, found);
     if (run !== subjectRun || base !== cropped || printing) { cut.close(); return; }
@@ -177,41 +198,34 @@ async function updatePicture() {
     subject.maskAt = at;
     subject.maskView = null;
     const kept = found.mask.reduce((a, v) => a + v, 0) / found.mask.length;
-    subjectStatus(kept < 0.01 ? "Found almost nothing: paint over the subject in Keep mode." : "");
+    // A Keep point may pick out something small on purpose: only hint when there's none.
+    const hint = kept < 0.01 && !subject.points.some((p) => p.kind === "keep");
+    subjectStatus(hint ? "Found almost nothing: click the subject in Keep mode." : "");
     usePicture(cut);
     drawThumb();
   } catch (e) {
     if (run !== subjectRun) return;
     subjectStatus("Couldn't find the subject: " + (e.message || e));
     lm.log("! subject: " + (e.message || e));
+    // The last cut-out is of another crop: trace the plain cropped picture rather than leave
+    // that one printable.
+    const was = subject.maskAt;
+    if (base === cropped && (!was || ["x", "y", "w", "h"].some((k) => was[k] !== at[k]))) {
+      usePicture(base);
+      drawThumb();
+    }
   } finally {
+    finished = true;
     subjectsRunning--;
     closeRetiredPictures();
   }
 }
 
-// Draws the marks for a picture cut with crop box `at`, at w x h (findSubject's working size).
-function marksDrawer(at) {
-  const sw = source.width, sh = source.height, marks = subject.marks.map((m) => ({ ...m, pts: [...m.pts] }));
-  return (g, w, h) => {
-    const k = w / (at.w * sw);   // source pixels -> working pixels
-    for (const m of marks) strokeMark(g, m, (u) => (u - at.x) * w / at.w, (v) => (v - at.y) * h / at.h, m.r * k, MARK_COLOR[m.kind]);
-  };
-}
-function strokeMark(g, m, X, Y, r, color) {
-  g.strokeStyle = g.fillStyle = color;
-  g.lineWidth = 2 * r;
-  g.lineCap = g.lineJoin = "round";
-  g.beginPath();
-  m.pts.forEach(([u, v], i) => (i ? g.lineTo(X(u), Y(v)) : g.moveTo(X(u), Y(v))));
-  if (m.pts.length === 1) { g.arc(X(m.pts[0][0]), Y(m.pts[0][1]), r, 0, 2 * Math.PI); g.fill(); }
-  else g.stroke();
-}
-
 function subjectStatus(text) { $("subjectStatus").textContent = text; }
 function subjectLoading(st) {
-  if (st.stage === "download") subjectStatus(`Downloading OpenCV · ${fmtMB(st.loaded)} of ${fmtMB(st.total)} MB`);
-  else if (st.stage === "start") subjectStatus("Starting OpenCV");
+  if (st.stage === "download") subjectStatus(`Downloading the subject finder · ${fmtMB(st.loaded)} of ${fmtMB(st.total)} MB`);
+  else if (st.stage === "start") subjectStatus("Starting the subject finder");
+  else if (st.stage === "wait") subjectStatus("Getting ready to select…");
   else subjectStatus("Finding the subject…");
 }
 
@@ -220,9 +234,9 @@ function showSubject() {
   $("subjectOn").checked = subject.on;
   $("subjectTools").hidden = !subject.on;
   $("markSeg").querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.value === subject.mode)));
-  $("crop").classList.toggle("paint", subject.on && subject.mode !== "crop");
-  $("markUndo").disabled = printing || !subject.marks.length;
-  $("markClear").disabled = printing || !subject.marks.length;
+  $("crop").classList.toggle("pointing", subject.on && subject.mode !== "crop");
+  $("markUndo").disabled = printing || !subject.points.length;
+  $("markClear").disabled = printing || !subject.points.length;
   if (!subject.on) subjectStatus("");
 }
 
@@ -237,41 +251,33 @@ function bindSubject() {
   $("markSeg").querySelectorAll("button").forEach((b) => {
     b.onclick = () => { subject.mode = b.dataset.value; showSubject(); };
   });
-  const marksChanged = () => { showSubject(); drawThumb(); updatePicture(); };
-  $("markUndo").onclick = () => { if (!printing) { subject.marks.pop(); marksChanged(); } };
-  $("markClear").onclick = () => { if (!printing) { subject.marks = []; marksChanged(); } };
+  const pointsChanged = () => { showSubject(); drawThumb(); updatePicture(); };
+  $("markUndo").onclick = () => { if (!printing) { subject.points.pop(); pointsChanged(); } };
+  $("markClear").onclick = () => { if (!printing) { subject.points = []; pointsChanged(); } };
 
-  // Painting: a stroke follows the pointer and is kept when it is let go.
+  // A click in Keep or Remove mode adds a point there, when the pointer comes up near where it
+  // went down (a drag, or a touch the browser takes for a scroll, adds nothing).
   const box = $("crop");
-  let stroke = null;
-  const at = (e) => {
-    const r = $("dropThumb").getBoundingClientRect();
-    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-  };
+  let press = null;   // { id, x, y }
   box.addEventListener("pointerdown", (e) => {
     if (!subject.on || subject.mode === "crop" || printing || !source || e.button !== 0) return;
     e.preventDefault();
     e.stopImmediatePropagation();   // not a crop drag
-    const r = $("dropThumb").getBoundingClientRect();
-    stroke = { id: e.pointerId, mark: { kind: subject.mode, r: BRUSH_PX * source.width / r.width, pts: [at(e)] } };
-    subject.drawing = stroke.mark;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY };
     box.setPointerCapture(e.pointerId);
-    drawThumb();
   }, true);
-  box.addEventListener("pointermove", (e) => {
-    if (!stroke || e.pointerId !== stroke.id) return;
-    stroke.mark.pts.push(at(e));
-    drawThumb();
+  box.addEventListener("pointerup", (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    const moved = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+    press = null;
+    if (moved >= CLICK_SLOP_PX || !subject.on || subject.mode === "crop" || printing || !source) return;
+    const r = $("dropThumb").getBoundingClientRect();
+    const u = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const v = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    subject.points.push({ kind: subject.mode, u, v });
+    pointsChanged();
   });
-  const end = (e) => {
-    if (!stroke || e.pointerId !== stroke.id) return;
-    subject.marks.push(stroke.mark);
-    stroke = null;
-    subject.drawing = null;
-    marksChanged();
-  };
-  box.addEventListener("pointerup", end);
-  box.addEventListener("pointercancel", end);
+  box.addEventListener("pointercancel", (e) => { if (press && e.pointerId === press.id) press = null; });
 }
 
 
@@ -358,7 +364,8 @@ function bindCrop() {
 let pictureName = "";
 const THUMB_MAX_H = 200;
 const CROPPED_AWAY = "rgb(1 22 39 / 0.62)";   // over what the crop leaves out
-const THUMB_KEEP = "#7fdbca", THUMB_REMOVE = "#ef5350";   // marks on the thumbnail
+const THUMB_KEEP = "#7fdbca", THUMB_REMOVE = "#ef5350";   // points on the thumbnail
+const POINT_PX = 5;   // a point's radius on screen
 function showPictureZone() {
   const loaded = !!source;
   $("drop").dataset.state = loaded ? "loaded" : "empty";
@@ -404,13 +411,16 @@ function drawThumb() {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(subject.maskView, at.x * cw, at.y * ch, at.w * cw, at.h * ch);
   }
-  // The marks: keep in the pen's colour, remove in red
-  const k = cw / source.width;
-  ctx.globalAlpha = 0.75;
-  for (const mark of subject.drawing ? [...subject.marks, subject.drawing] : subject.marks) {
-    strokeMark(ctx, mark, (u) => u * cw, (v) => v * ch, mark.r * k, mark.kind === "keep" ? THUMB_KEEP : THUMB_REMOVE);
+  // The points: keep in the pen's colour, remove in red, ringed in white to show on any photo
+  for (const p of subject.points) {
+    ctx.beginPath();
+    ctx.arc(p.u * cw, p.v * ch, POINT_PX * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = p.kind === "keep" ? THUMB_KEEP : THUMB_REMOVE;
+    ctx.fill();
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
   }
-  ctx.globalAlpha = 1;
 }
 function showDropMessage(text) {
   $("dropMsg").textContent = text;
@@ -1085,7 +1095,8 @@ $("calDetails").addEventListener("toggle", () => { if ($("calDetails").open) $("
 bindCrop();
 bindSubject();
 window.addEventListener("labelmaker:state", updateDrawButtons);
-window.addEventListener("labelmaker:tab", () => { drawPreview(); drawThumb(); });
+window.addEventListener("labelmaker:tab", () => { drawPreview(); drawThumb(); prepareSubject(); });
+prepareSubject();   // the page may open in Drawing mode
 window.addEventListener("resize", () => { drawPreview(); drawThumb(); placeOverPreview(); });
 render();
 

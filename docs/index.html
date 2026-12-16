@@ -880,15 +880,15 @@
         color: var(--muted);
         cursor: not-allowed;
       }
-      /* Painting keep / remove marks: the crop box steps aside */
-      .crop.paint {
+      /* Clicking keep / remove points: the crop box steps aside */
+      .crop.pointing {
         cursor: crosshair;
       }
-      .crop.paint .crop-rect {
+      .crop.pointing .crop-rect {
         pointer-events: none;
         border-style: dashed;
       }
-      .crop.paint .crop-h {
+      .crop.pointing .crop-h {
         display: none;
       }
       .subject {
@@ -1567,16 +1567,16 @@
                 <div
                   class="seg"
                   role="radiogroup"
-                  aria-label="Dragging on the picture"
+                  aria-label="Clicking on the picture"
                   id="markSeg"
                 >
                   <button role="radio" data-value="crop" title="Drag the box to crop">Crop</button>
-                  <button role="radio" data-value="keep" title="Paint over parts to keep">Keep</button>
-                  <button role="radio" data-value="remove" title="Paint over parts to leave out">Remove</button>
+                  <button role="radio" data-value="keep" title="Click the parts to keep">Keep</button>
+                  <button role="radio" data-value="remove" title="Click the parts to leave out">Remove</button>
                 </div>
                 <div class="subject-actions">
                   <button type="button" class="crop-reset" id="markUndo">Undo</button>
-                  <button type="button" class="crop-reset" id="markClear">Clear marks</button>
+                  <button type="button" class="crop-reset" id="markClear">Clear points</button>
                 </div>
               </div>
               <p class="drop-sub" id="subjectStatus" role="status"></p>

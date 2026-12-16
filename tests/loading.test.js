@@ -41,4 +41,5 @@ test("the expected download sizes match the files as committed", () => {
     }
   }
   assert.equal(toolBytes("sketch"), 14848852 + 17217765);
+  assert.equal(toolBytes("subject"), 14848852 + 4574861 + 8882165 + 4903810);
 });
